@@ -1,5 +1,8 @@
 import argparse
-from modules.recon import runRecon
+import logging
+import sys
+from pathlib import Path
+from modules.recon import run_recon
 
 # This creates the head banner of the project
 def banner():
@@ -11,14 +14,38 @@ def banner():
     for _ in range(40):
         print("=", end="")
     print()
+
 def setup_parser():
     parser = argparse.ArgumentParser(description="Project Zephyr - Penetration Testing Framework")
     parser.add_argument('--version', action='version', version='Project Zephyr v0.0.1')
-    parser.add_argument('--module', choices=["recon"], default=None)
+    parser.add_argument('--module', choices=["recon"])
     return parser
+
+def setup_logging() -> Path:
+    logs_directory = Path(__file__).resolve().parent / "logs"
+    logs_directory.mkdir(parents=True, exist_ok=True)
+    log_file = logs_directory / "zephyr.log"
+    logging.basicConfig(
+        filename=log_file,
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s",
+        filemode="a",
+        encoding="utf-8",
+    )
+    return log_file
+
+
 if __name__ == "__main__":
     parser = setup_parser()
     args = parser.parse_args()
+    setup_logging()
+    logger = logging.getLogger(__name__)
+    logger.info("Project Zephyr initialized")
     banner()
     if args.module == "recon":
-        runRecon()
+        try:
+            run_recon()
+        except Exception:
+            logger.exception("An unexpected error occurred while running the reconnaissance module")
+            print("An error occurred. Check logs/zephyr.log")
+            sys.exit(1)
