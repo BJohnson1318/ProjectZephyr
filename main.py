@@ -49,3 +49,4 @@ if __name__ == "__main__":
             logger.exception("An unexpected error occurred while running the reconnaissance module")
             print("An error occurred. Check logs/zephyr.log")
             sys.exit(1)
+            
