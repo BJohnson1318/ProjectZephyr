@@ -5,4 +5,4 @@ def test_recon_initialization(capsys):
 
     captured = capsys.readouterr()
 
-    assert captured == "Reconnaissance module initialized"
+    assert "Reconnaissance module initialized" in captured.out
