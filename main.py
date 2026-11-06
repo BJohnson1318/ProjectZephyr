@@ -68,7 +68,7 @@ if __name__ == "__main__":
     if args.module == "recon":
         try:
             validated_target = validate_target(args.target)
-            run_recon()
+            run_recon(validated_target)
         except ValueError as error:
             print(error)
             sys.exit(1)

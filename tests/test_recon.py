@@ -1,7 +1,9 @@
 from modules.recon import run_recon
+import ipaddress
 
 def test_recon_initialization(capsys):
-    run_recon()
+    test_ip = ipaddress.ip_address("127.0.0.1")
+    run_recon(test_ip)
 
     captured = capsys.readouterr()
 
