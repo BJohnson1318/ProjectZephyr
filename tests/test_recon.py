@@ -7,4 +7,4 @@ def test_recon_initialization(capsys):
 
     captured = capsys.readouterr()
 
-    assert "Reconnaissance module initialized" in captured.out
+    assert f"Target IP : {test_ip}" in captured.out
