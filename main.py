@@ -67,10 +67,11 @@ if __name__ == "__main__":
     banner()
     if args.module == "recon":
         try:
-            validate_target(args.target)
+            validated_target = validate_target(args.target)
             run_recon()
-        except ValueError:
-            print("Target IP address is invalid")
+        except ValueError as error:
+            print(error)
+            sys.exit(1)
         except Exception:
             logger.exception("An unexpected error occurred while running the reconnaissance module")
             print("An error occurred. Check logs/zephyr.log")
