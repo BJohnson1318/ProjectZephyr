@@ -39,16 +39,23 @@ def setup_logging() -> Path:
     return log_file
 
 def validate_target(target):
+    allowwed_network = ipaddress.ip_network("127.0.0.0/8")
+
+    if not target:
+        raise ValueError("A target IP address is required.") 
+
     try:
-        valid_targets = ["127.0.0.1", "127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5", "127.0.0.6", "127.0.0.7", "127.0.0.8"]
         ip = ipaddress.ip_address(target)
-        if ip in valid_targets:
-            return ip
-        else:
-            raise ValueError("The target IP address is not within the scope")
     except ValueError:
-        logger.exception("The target IP address is invalid")  
-        print("An error occurred. Check logs/zephyr.log")
+        raise ValueError("Invalid IP address format.")
+
+    if not isinstance(ip, ipaddress.IPv4Address):
+        raise ValueError("Target must be can IPv4 address.")
+
+    if ip not in allowwed_network:
+        raise ValueError("The target IP address is not within the scope")
+
+    return ip
 
 
 if __name__ == "__main__":
@@ -60,7 +67,10 @@ if __name__ == "__main__":
     banner()
     if args.module == "recon":
         try:
+            validate_target(args.target)
             run_recon()
+        except ValueError:
+            print("Target IP address is invalid")
         except Exception:
             logger.exception("An unexpected error occurred while running the reconnaissance module")
             print("An error occurred. Check logs/zephyr.log")
