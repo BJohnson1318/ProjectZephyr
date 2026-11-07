@@ -1,4 +1,4 @@
-from main import validate_target
+from modules.target import validate_target
 import ipaddress
 import pytest
 
