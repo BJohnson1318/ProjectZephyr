@@ -39,7 +39,7 @@ def setup_logging() -> Path:
     return log_file
 
 def validate_target(target):
-    allowwed_network = ipaddress.ip_network("127.0.0.0/8")
+    allowed_network = ipaddress.ip_network("127.0.0.0/8")
 
     if not target:
         raise ValueError("A target IP address is required.") 
@@ -50,9 +50,9 @@ def validate_target(target):
         raise ValueError("Invalid IP address format.")
 
     if not isinstance(ip, ipaddress.IPv4Address):
-        raise ValueError("Target must be can IPv4 address.")
+        raise ValueError("Target must be an IPv4 address.")
 
-    if ip not in allowwed_network:
+    if ip not in allowed_network:
         raise ValueError("The target IP address is not within the scope")
 
     return ip
