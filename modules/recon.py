@@ -1,12 +1,19 @@
 import logging
 import socket
-from main import validate_target
+from modules.target import validate_target
 
 logger = logging.getLogger(__name__)
 
 def run_recon(target):
     logger.info("Reconnaissance module started")
     print(f"Target IP : {target}")
+    port_check = check_tcp_port(target, 8000)
+    
+    if port_check == True:
+        print("Port 8000: OPEN")
+    else:
+        print("Port 8000: Connection failed")
+
     logger.info("Reconnaissance module finished")
 
 def check_tcp_port(target, port):
@@ -15,13 +22,13 @@ def check_tcp_port(target, port):
     else:
         raise ValueError(f"{port} is not within the range of available ports")
 
-    validate_target(target)
+    valid_target = str(validate_target(target))
 
     try:
         with socket.create_connection(
-            (target, port),
+            (valid_target, port),
             timeout=1
         ) as connection:
             return True
-    except (ValueError, TypeError, ConnectionRefusedError, TimeoutError, OSError) as error:
-        print(f"Connection failed: {error}")
+    except (ValueError, TypeError, ConnectionRefusedError, TimeoutError, OSError):
+        return False
