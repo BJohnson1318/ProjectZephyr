@@ -1,6 +1,10 @@
 def parse_port_spec(port_input):
     if "-" in port_input:
         ports = port_input.split("-")
+
+        if len(ports) != 2:
+            raise ValueError("Invalid port range format")
+
         ports[0] = int(ports[0])
         ports[1] = int(ports[1])
 
@@ -17,10 +21,10 @@ def parse_port_spec(port_input):
         return all_ports
 
     else:
-        port = list(int(port_input))
+        port = int(port_input)
 
-        if not 1 <= port[0] <= 65535:
+        if not 1 <= port <= 65535:
             raise ValueError("Port is not within the allowed range of available ports")
 
-        return port
+        return [port]
         
