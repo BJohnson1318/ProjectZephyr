@@ -46,3 +46,8 @@ def test_invalid_port():
 def test_out_of_scope():
     with pytest.raises(ValueError):
         check_tcp_port("8.8.8.8", 8000)
+
+
+def test_float_port():
+    with pytest.raises(ValueError):
+        check_tcp_port("127.0.0.1", 8000.5)

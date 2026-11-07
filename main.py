@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from modules.recon import run_recon
 from modules.target import validate_target
+from modules.ports import parse_port_spec
 
 # This creates the head banner of the project
 def banner():
@@ -19,9 +20,10 @@ def banner():
 # sets up and defines the parser used in the powershell
 def setup_parser():
     parser = argparse.ArgumentParser(description="Project Zephyr - Penetration Testing Framework")
-    parser.add_argument('--version', action='version', version='Project Zephyr v0.0.1')
-    parser.add_argument('--module', choices=["recon"])
-    parser.add_argument('--target')
+    parser.add_argument("--version", action="version", version="Project Zephyr v0.0.1")
+    parser.add_argument("--module", choices=["recon"])
+    parser.add_argument("--target")
+    parser.add_argument("--ports", default="8000")
     return parser
 
 # creates and stores all of the log information when running the program
@@ -48,7 +50,10 @@ if __name__ == "__main__":
     if args.module == "recon":
         try:
             validated_target = validate_target(args.target)
-            run_recon(validated_target)
+            port_range = parse_port_spec(args.ports)
+
+            run_recon(validated_target, port_range)
+
         except ValueError as error:
             print(error)
             sys.exit(1)

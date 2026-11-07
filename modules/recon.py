@@ -4,15 +4,17 @@ from modules.target import validate_target
 
 logger = logging.getLogger(__name__)
 
-def run_recon(target):
+def run_recon(target, ports):
     logger.info("Reconnaissance module started")
     print(f"Target IP : {target}")
-    port_check = check_tcp_port(target, 8000)
 
-    if port_check == True:
-        print("Port 8000: OPEN")
-    else:
-        print("Port 8000: Connection failed")
+    for port in range(ports):
+        port_check = check_tcp_port(target, port)
+
+        if port_check == True:
+            print(f"Port {port}: OPEN")
+        else:
+            print(f"Port {port}: Connection failed")
 
     logger.info("Reconnaissance module finished")
 
