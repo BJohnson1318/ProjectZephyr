@@ -8,7 +8,7 @@ def run_recon(target, ports):
     logger.info("Reconnaissance module started")
     print(f"Target IP : {target}")
 
-    for port in range(ports):
+    for port in ports:
         port_check = check_tcp_port(target, port)
 
         if port_check == True:
