@@ -3,7 +3,7 @@ from modules.target import validate_target
 
 
 def probe_http_service(target, port):
-    valid_target = validate_target(target)
+    valid_target = str(validate_target(target))
 
     connection = http.client.HTTPConnection(
         valid_target,
@@ -19,27 +19,27 @@ def probe_http_service(target, port):
         status = response.status
         header = response.getheader("Server", "Not Provided")
 
-        service_info["service"] = "HTTP"
-        service_info["status"] = status
-        service_info["header"] = header
-
-        return service_info
+        service_info['service'] = "HTTP"
+        service_info['status'] = status
+        service_info['header'] = header
 
     except TimeoutError:
-        service_info["error"] = "Connection timed out"
+        service_info['error'] = "Connection timed out"
 
     except ConnectionRefusedError:
-        service_info["error"] = "Connection refused"
+        service_info['error'] = "Connection refused"
 
     except ConnectionResetError:
-        service_info["error"] = "Connection reset by server"
+        service_info['error'] = "Connection reset by server"
 
     except http.client.HTTPException as error:
-        service_info["error"] = f"HTTP error: {error}"
+        service_info['error'] = f"HTTP error: {error}"
 
     except OSError as error:
-        service_info["error"] = f"Network error: {error}"
+        service_info['error'] = f"Network error: {error}"
 
 
     finally:
         connection.close()
+
+    return service_info

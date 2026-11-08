@@ -1,0 +1,122 @@
+
+import pytest
+import http.client
+from unittest.mock import MagicMock
+
+from modules import recon
+
+
+@pytest.fixture
+def mock_http_connection(monkeypatch):
+    # Create a fake HTTP connection
+    fake_connection = MagicMock()
+
+    # Create a fake HTTP response
+    fake_response = MagicMock()
+    fake_response.status = 200
+    fake_response.getheader.return_value = "TestServer"
+
+    # Make the connection return our fake response
+    fake_connection.getresponse.return_value = fake_response
+
+    # Replace the real HTTPConnection constructor
+    fake_constructor = MagicMock(
+        return_value=fake_connection
+    )
+
+    monkeypatch.setattr(
+        http.client,
+        "HTTPConnection",
+        fake_constructor
+    )
+
+    return fake_constructor, fake_connection, fake_response
+
+
+def test_http_success(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    result = recon.probe_http_service("127.0.0.1", 8000)
+
+    assert result == {
+        "service": "HTTP",
+        "status": 200,
+        "header": "TestServer"
+    }
+
+    connection.request.assert_called_once_with("HEAD", "/")
+    connection.close.assert_called_once()
+
+
+def test_missing_server_header(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    response.getheader.return_value = None
+
+    result = recon.probe_http_service("127.0.0.1", 8000)
+
+    assert result["service"] == "HTTP"
+    assert result["status"] == 200
+    assert result["header"] is None
+
+    connection.close.assert_called_once()
+
+
+def test_connection_refused(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    connection.request.side_effect = ConnectionRefusedError()
+
+    result = recon.probe_http_service("127.0.0.1", 8000)
+
+    assert result is None
+    connection.close.assert_called_once()
+
+
+def test_connection_timeout(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    connection.request.side_effect = TimeoutError()
+
+    result = recon.probe_http_service("127.0.0.1", 8000)
+
+    assert result is None
+    connection.close.assert_called_once()
+
+
+def test_http_protocol_error(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    connection.getresponse.side_effect = http.client.HTTPException()
+
+    result = recon.probe_http_service("127.0.0.1", 8000)
+
+    assert result is None
+    connection.close.assert_called_once()
+
+
+def test_invalid_target(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    with pytest.raises(ValueError):
+        recon.probe_http_service("hello", 8000)
+
+    constructor.assert_not_called()
+
+
+def test_invalid_port(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    with pytest.raises(ValueError):
+        recon.probe_http_service("127.0.0.1", 70000)
+
+    constructor.assert_not_called()
+
+
+def test_out_of_scope(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    with pytest.raises(ValueError):
+        recon.probe_http_service("8.8.8.8", 8000)
+
+    constructor.assert_not_called()

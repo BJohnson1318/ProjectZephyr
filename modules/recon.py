@@ -16,11 +16,11 @@ def run_recon(target, ports):
             print(f"Port {port}: OPEN")
             service_info = probe_http_service(target, port)
             if "error" not in service_info.keys():
-                print(f"Service : {service_info["service"]}")
-                print(f"Status : {service_info["status"]}")
-                print(f"header : {service_info["header"]}")
+                print(f"Service : {service_info['service']}")
+                print(f"Status : {service_info['status']}")
+                print(f"header : {service_info['header']}")
             elif "error" in service_info.keys():
-                print(f"Service Unknown : {service_info["error"]}")
+                print(f"Service Unknown : {service_info['error']}")
         else:
             print(f"Port {port}: Connection failed")
 
