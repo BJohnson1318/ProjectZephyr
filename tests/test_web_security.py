@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 
 from modules import web_security
-from modules.web_security import analyze_security_headers
+from modules.web_security import analyze_security_headers, assess_security_header_values
 
 
 def test_present_security_header():
