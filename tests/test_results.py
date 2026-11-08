@@ -16,6 +16,7 @@ def test_results_dictionary(monkeypatch):
     assert isinstance(result, dict)
     assert result["target"] == "127.0.0.1"
     assert isinstance(result["ports"], list)
+    assert len(result["ports"]) == 1
 
 
 def test_open_port_results(monkeypatch):
@@ -40,9 +41,13 @@ def test_open_port_results(monkeypatch):
 
     assert result["ports"] == [
         {
-            "Service": "HTTP",
-            "Status": 200,
-            "Header": "TestServer"
+            "port": 8000,
+            "state": "open",
+            "service": {
+                "name": "HTTP",
+                "status": 200,
+                "server": "TestServer"
+            }
         }
     ]
 
@@ -52,7 +57,9 @@ def test_closed_port_results(monkeypatch):
         return False
 
     def fake_http_probe(target, port):
-        pytest.fail("HTTP probe should not run on a closed port")
+        pytest.fail(
+            "HTTP probe should not run on a closed port"
+        )
 
     monkeypatch.setattr(
         recon, "check_tcp_port", fake_port_check
@@ -64,7 +71,11 @@ def test_closed_port_results(monkeypatch):
     result = recon.run_recon("127.0.0.1", [8000])
 
     assert result["ports"] == [
-        "Port 8000: Connection failed"
+        {
+            "port": 8000,
+            "state": "Connection Failed",
+            "service": None
+        }
     ]
 
 
@@ -88,7 +99,10 @@ def test_service_error_results(monkeypatch):
 
     assert result["ports"] == [
         {
-            "Error": "Connection timed out"
+            "port": 8000,
+            "state": "open",
+            "service": None,
+            "error": "Connection timed out"
         }
     ]
 
@@ -120,11 +134,17 @@ def test_multiple_port_results(monkeypatch):
     assert len(result["ports"]) == 2
 
     assert result["ports"][0] == {
-        "Service": "HTTP",
-        "Status": 200,
-        "Header": "TestServer"
+        "port": 8000,
+        "state": "open",
+        "service": {
+            "name": "HTTP",
+            "status": 200,
+            "server": "TestServer"
+        }
     }
 
-    assert result["ports"][1] == (
-        "Port 8001: Connection failed"
-    )
+    assert result["ports"][1] == {
+        "port": 8001,
+        "state": "Connection Failed",
+        "service": None
+    }
