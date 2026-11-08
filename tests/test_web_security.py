@@ -90,3 +90,16 @@ def test_mocked_http_connection(monkeypatch):
     fake_constructor.assert_called_once_with("127.0.0.1", 8000, timeout=2)
     connection.request.assert_called_once_with("HEAD", "/")
     connection.close.assert_called_once()
+
+def test_header_assessment():
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "unsafe-url"
+    }
+
+    analysis = analyze_security_headers(headers)
+
+    result = assess_security_header_values(analysis)
+
+    assert result["X-Content-Type-Options"]["status"] == "pass"
+    assert result["Referrer-Policy"]["status"] == "review"
