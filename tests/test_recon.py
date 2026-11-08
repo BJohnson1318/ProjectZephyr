@@ -28,7 +28,7 @@ def test_recon_initialization(monkeypatch, capsys):
 
     test_ip = ipaddress.ip_address("127.0.0.1")
 
-    recon.run_recon(test_ip)
+    recon.run_recon(test_ip, [8000])
 
     captured = capsys.readouterr()
 

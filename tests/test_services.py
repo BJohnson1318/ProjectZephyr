@@ -69,7 +69,10 @@ def test_connection_refused(mock_http_connection):
 
     result = recon.probe_http_service("127.0.0.1", 8000)
 
-    assert result is None
+    assert result == {
+        "error": "Connection refused"
+    }
+
     connection.close.assert_called_once()
 
 
@@ -80,18 +83,26 @@ def test_connection_timeout(mock_http_connection):
 
     result = recon.probe_http_service("127.0.0.1", 8000)
 
-    assert result is None
+    assert result == {
+        "error": "Connection timed out"
+    }
+
     connection.close.assert_called_once()
 
 
 def test_http_protocol_error(mock_http_connection):
     constructor, connection, response = mock_http_connection
 
-    connection.getresponse.side_effect = http.client.HTTPException()
+    connection.getresponse.side_effect = http.client.HTTPException(
+        "Malformed response"
+    )
 
     result = recon.probe_http_service("127.0.0.1", 8000)
 
-    assert result is None
+    assert result == {
+        "error": "HTTP error: Malformed response"
+    }
+
     connection.close.assert_called_once()
 
 

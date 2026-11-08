@@ -5,6 +5,12 @@ from modules.target import validate_target
 def probe_http_service(target, port):
     valid_target = str(validate_target(target))
 
+    if type(port) is not int:
+        raise ValueError("Port must be an integer")
+
+    if not 1 <= port <= 65535:
+        raise ValueError("Port must be between 1 and 65535")
+
     connection = http.client.HTTPConnection(
         valid_target,
         port,
