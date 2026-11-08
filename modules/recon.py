@@ -6,22 +6,39 @@ from modules.services import probe_http_service
 logger = logging.getLogger(__name__)
 
 def run_recon(target, ports):
+    recon_results = {
+        "target": str(target),
+        "ports": []
+    }
+
     logger.info("Reconnaissance module started")
     print(f"Target IP : {target}\n")
 
     for port in ports:
+        port_results = {}
         port_check = check_tcp_port(target, port)
 
         if port_check == True:
             print(f"Port {port}: OPEN")
             service_info = probe_http_service(target, port)
             if "error" not in service_info.keys():
+                port_results["Service"] = service_info['service']
+                port_results["Status"] = service_info['status']
+                port_results["Header"] = service_info['header']
+
+                recon_results["ports"].append(port_results)
+
                 print(f"Service : {service_info['service']}")
                 print(f"Status : {service_info['status']}")
-                print(f"header : {service_info['header']}")
+                print(f"Header : {service_info['header']}")
             elif "error" in service_info.keys():
+                port_results["Error"] = service_info['error']
+
+                recon_results["ports"].append(port_results)
+                
                 print(f"Service Unknown : {service_info['error']}")
         else:
+            recon_results["ports"].append(f"Port {port}: Connection failed")
             print(f"Port {port}: Connection failed")
 
         print("")

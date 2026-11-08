@@ -51,13 +51,16 @@ def test_http_success(mock_http_connection):
 def test_missing_server_header(mock_http_connection):
     constructor, connection, response = mock_http_connection
 
-    response.getheader.return_value = None
+    response.getheader.return_value = "Not Provided"
 
     result = recon.probe_http_service("127.0.0.1", 8000)
 
     assert result["service"] == "HTTP"
     assert result["status"] == 200
-    assert result["header"] is None
+    assert result["header"] == "Not Provided"
+    response.getheader.assert_called_once_with(
+        "Server", "Not Provided"
+    )
 
     connection.close.assert_called_once()
 
