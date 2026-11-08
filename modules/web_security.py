@@ -16,7 +16,7 @@ def analyze_security_headers(headers, *, use_https=False):
     pairs = headers.items() if hasattr(headers, "items") else headers
 
     normalized = {
-        str(name).lower(): str(value).strip()
+        str(name).strip().lower(): str(value).strip()
         for name, value in pairs
         if value is not None
     }
