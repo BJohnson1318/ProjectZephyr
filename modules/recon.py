@@ -15,33 +15,41 @@ def run_recon(target, ports):
     print(f"Target IP : {target}\n")
 
     for port in ports:
-        port_results = {}
+        port_results = {
+            "Port" : port,
+            "State" : "Connection Failed",
+            "Service" : None
+        }
         port_check = check_tcp_port(target, port)
+        port_results["Port"] = port
 
-        if port_check == True:
+
+        if port_check:
+            port_results["State"] = "open"
+
             print(f"Port {port}: OPEN")
-            service_info = probe_http_service(target, port)
-            if "error" not in service_info.keys():
-                port_results["Port"] = port
-                port_results["Service"] = service_info['service']
-                port_results["Status"] = service_info['status']
-                port_results["Header"] = service_info['header']
 
-                recon_results["ports"].append(port_results)
+            service_info = probe_http_service(target, port)
+
+            if "error" not in service_info.keys():
+                port_results["Service"] = {
+                    "Name" : service_info['service'],
+                    "Status" : service_info['status'],
+                    "Server" : service_info['header']
+                }
 
                 print(f"Service : {service_info['service']}")
                 print(f"Status : {service_info['status']}")
                 print(f"Header : {service_info['header']}")
-            elif "error" in service_info.keys():
+            elif "error" in service_info:
                 port_results["Error"] = service_info['error']
-
-                recon_results["ports"].append(port_results)
                 
                 print(f"Service Unknown : {service_info['error']}")
+
         else:
-            recon_results["ports"].append(f"Port {port}: Connection failed")
             print(f"Port {port}: Connection failed")
 
+        recon_results["ports"].append(port_results)
         print("")
     logger.info("Reconnaissance module finished")
     return recon_results
