@@ -22,6 +22,7 @@ def run_recon(target, ports):
             print(f"Port {port}: OPEN")
             service_info = probe_http_service(target, port)
             if "error" not in service_info.keys():
+                port_results["Port"] = port
                 port_results["Service"] = service_info['service']
                 port_results["Status"] = service_info['status']
                 port_results["Header"] = service_info['header']
@@ -43,6 +44,7 @@ def run_recon(target, ports):
 
         print("")
     logger.info("Reconnaissance module finished")
+    return recon_results
 
 def check_tcp_port(target, port):
     if type(port) is not int:
