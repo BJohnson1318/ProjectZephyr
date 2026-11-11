@@ -61,8 +61,8 @@ if __name__ == "__main__":
             print(error)
             sys.exit(1)
         except Exception:
-            logger.exception("An unexpected error occurred while running the reconnaissance module")
-            print("An error occurred. Check logs/zephyr.log")
+            logger.exception("An unexpected Error occurred while running the reconnaissance module")
+            print("An Error occurred. Check logs/zephyr.log")
             sys.exit(1)
     elif args.module == "web":
         try:
@@ -79,18 +79,20 @@ if __name__ == "__main__":
             web_check = check_web_security(validated_target, selected_port,use_https=args.https)
 
             if "error" in web_check:
-                print(f"Error occured : {web_check['error']}")
+                print(f"Error occurred : {web_check['error']}")
             else:
                 print(f"Target : {validated_target}")
                 print(f"Port : {selected_port}")
+                print(f"Protocol : {web_check['protocol']}")
+                print(f"HTTP Status : {web_check['status']}\n")
 
                 for header, value in web_check["security_headers"]["present"].items():
                     print(f"{header} : {value}")                
-
+                
                 for header, assessment in web_check["assessments"].items():
                     print(f"{header} : {assessment['status']}")
                     print(f"Reason : {assessment['reason']}")
-
+                print("")
                 for header in web_check["security_headers"]["missing"]:
                     print(f"{header} : MISSING")
 
