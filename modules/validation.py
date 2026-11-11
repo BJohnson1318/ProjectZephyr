@@ -42,6 +42,8 @@ def validate_web_finding(finding, web_result):
     elif status == "review":
 
         observed_value = present_headers.get(header)
+        if not isinstance(assessments, dict):
+            return validation
         assessment = assessments.get(header)
 
         if (
