@@ -1,13 +1,15 @@
 from unittest.mock import MagicMock
 
 from modules import web_security
-from modules.web_security import analyze_security_headers, assess_security_header_values, build_web_findings
+from modules.web_security import (
+    analyze_security_headers,
+    assess_security_header_values,
+    build_web_findings,
+)
 
 
 def test_present_security_header():
-    headers = {
-        "Content-Security-Policy": "default-src 'self'"
-    }
+    headers = {"Content-Security-Policy": "default-src 'self'"}
 
     result = analyze_security_headers(headers)
 
@@ -23,9 +25,7 @@ def test_missing_security_header():
 
 
 def test_case_insensitive_headers():
-    headers = {
-        "content-security-policy": "default-src 'self'"
-    }
+    headers = {"content-security-policy": "default-src 'self'"}
 
     result = analyze_security_headers(headers)
 
@@ -34,9 +34,7 @@ def test_case_insensitive_headers():
 
 
 def test_empty_header_value():
-    headers = {
-        "Content-Security-Policy": "   "
-    }
+    headers = {"Content-Security-Policy": "   "}
 
     result = analyze_security_headers(headers)
 
@@ -45,9 +43,7 @@ def test_empty_header_value():
 
 
 def test_hsts_https_only():
-    headers = {
-        "Strict-Transport-Security": "max-age=31536000"
-    }
+    headers = {"Strict-Transport-Security": "max-age=31536000"}
 
     http_result = analyze_security_headers(headers, use_https=False)
     https_result = analyze_security_headers(headers, use_https=True)
@@ -57,6 +53,113 @@ def test_hsts_https_only():
     assert "Strict-Transport-Security" not in http_result["missing"]
     assert https_result["present"]["Strict-Transport-Security"] == "max-age=31536000"
     assert "Strict-Transport-Security" in https_missing["missing"]
+
+
+def test_header_assessment():
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "unsafe-url",
+    }
+
+    analysis = analyze_security_headers(headers)
+    assessments = assess_security_header_values(analysis)
+
+    assert assessments["X-Content-Type-Options"]["status"] == "pass"
+    assert assessments["Referrer-Policy"]["status"] == "review"
+
+
+def test_build_missing_finding():
+    web_result = {
+        "security_headers": {
+            "present": {},
+            "missing": ["Content-Security-Policy"],
+        },
+        "assessments": {},
+    }
+
+    findings = build_web_findings(web_result)
+
+    assert findings == [
+        {
+            "header": "Content-Security-Policy",
+            "status": "missing",
+            "observed_value": None,
+            "reason": "Header was not provided",
+        }
+    ]
+
+
+def test_build_review_finding():
+    web_result = {
+        "security_headers": {
+                        "present": {"X-Content-Type-Options": "enabled"},
+            "missing": [],
+        },
+        "assessments": {
+            "X-Content-Type-Options": {
+                "status": "review",
+                "reason": "Expected nosniff",
+            }
+        },
+    }
+
+    findings = build_web_findings(web_result)
+
+    assert findings == [
+        {
+            "header": "X-Content-Type-Options",
+            "status": "review",
+            "observed_value": "enabled",
+            "reason": "Expected nosniff",
+        }
+    ]
+
+
+def test_build_passing_header_has_no_finding():
+    web_result = {
+        "security_headers": {
+            "present": {"X-Content-Type-Options": "nosniff"},
+            "missing": [],
+        },
+        "assessments": {
+            "X-Content-Type-Options": {
+                "status": "pass",
+                "reason": "nosniff is configured",
+            }
+        },
+    }
+
+    assert build_web_findings(web_result) == []
+
+
+def test_missing_assessment_does_not_duplicate_finding():
+    web_result = {
+        "security_headers": {
+            "present": {},
+            "missing": ["Referrer-Policy"],
+        },
+        "assessments": {
+            "Referrer-Policy": {
+                "status": "missing",
+                "reason": "Header was not provided",
+            }
+        },
+    }
+
+    findings = build_web_findings(web_result)
+
+    assert len(findings) == 1
+    assert findings[0]["header"] == "Referrer-Policy"
+    assert findings[0]["status"] == "missing"
+
+
+def test_build_no_findings():
+    web_result = {
+        "security_headers": {"present": {}, "missing": []},
+        "assessments": {},
+    }
+
+    assert build_web_findings(web_result) == []
 
 
 def test_mocked_http_connection(monkeypatch):
@@ -69,7 +172,6 @@ def test_mocked_http_connection(monkeypatch):
 
     connection = MagicMock()
     connection.getresponse.return_value = response
-
     fake_constructor = MagicMock(return_value=connection)
     monkeypatch.setattr(
         web_security.http.client,
@@ -89,21 +191,63 @@ def test_mocked_http_connection(monkeypatch):
     assert result["assessments"]["X-Content-Type-Options"]["status"] == "pass"
     assert result["assessments"]["Referrer-Policy"]["status"] == "missing"
 
+    # Successful requests include findings for missing headers, not passing ones.
+    assert "findings" in result
+    assert any(
+        finding["header"] == "Referrer-Policy"
+        and finding["status"] == "missing"
+        for finding in result["findings"]
+    )
+    assert not any(
+        finding["header"] == "X-Content-Type-Options"
+        for finding in result["findings"]
+    )
     fake_constructor.assert_called_once_with("127.0.0.1", 8000, timeout=2)
     connection.request.assert_called_once_with("HEAD", "/")
     connection.getresponse.assert_called_once_with()
+    response.getheaders.assert_called_once_with()
+    connection.close.assert_called_once_with()
 
-def test_build_missing_finding():
-    web_result = {
-        "security_headers": {
-            "present": {},
-            "missing": ["Content-Security-Policy"]
-        },
-        "assessments": {}
-    }
 
-    findings = build_web_findings(web_result)
+def test_mocked_http_review_finding(monkeypatch):
+    response = MagicMock()
+    response.status = 200
+    response.getheaders.return_value = [
+        ("X-Content-Type-Options", "enabled"),
+    ]
 
-    assert len(findings) == 1
-    assert findings[0]["header"] == "Content-Security-Policy"
-    assert findings[0]["status"] == "missing"
+    connection = MagicMock()
+    connection.getresponse.return_value = response
+    monkeypatch.setattr(
+        web_security.http.client,
+        "HTTPConnection",
+        MagicMock(return_value=connection),
+    )
+
+    result = web_security.check_web_security("127.0.0.1", 8000)
+
+    assert result["assessments"]["X-Content-Type-Options"]["status"] == "review"
+    review_findings = [
+        finding for finding in result["findings"]
+        if finding["header"] == "X-Content-Type-Options"
+    ]
+    assert len(review_findings) == 1
+    assert review_findings[0]["status"] == "review"
+    assert review_findings[0]["observed_value"] == "enabled"
+    connection.request.assert_called_once_with("HEAD", "/")
+    connection.close.assert_called_once_with()
+
+
+def test_failed_http_request_has_no_findings(monkeypatch):
+    connection = MagicMock()
+    connection.request.side_effect = ConnectionRefusedError("refused")
+    fake_constructor = MagicMock(return_value=connection)
+    monkeypatch.setattr(
+        web_security.http.client,
+        "HTTPConnection",
+        fake_constructor,
+    )
+
+    result = web_security.check_web_security("127.0.0.1", 8000)
+
+    assert "error" in result

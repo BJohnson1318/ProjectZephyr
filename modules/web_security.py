@@ -167,7 +167,7 @@ def build_web_findings(web_result):
             "header" : header,
             "status" : "missing",
             "observed_value" : None,
-            "reason" : "Headder was not provided"
+            "reason" : "Header was not provided"
         }
         findings.append(finding)
 
