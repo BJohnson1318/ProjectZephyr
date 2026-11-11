@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 
 from modules import web_security
-from modules.web_security import analyze_security_headers, assess_security_header_values
+from modules.web_security import analyze_security_headers, assess_security_header_values, build_web_findings
 
 
 def test_present_security_header():
@@ -92,3 +92,18 @@ def test_mocked_http_connection(monkeypatch):
     fake_constructor.assert_called_once_with("127.0.0.1", 8000, timeout=2)
     connection.request.assert_called_once_with("HEAD", "/")
     connection.getresponse.assert_called_once_with()
+
+def test_build_missing_finding():
+    web_result = {
+        "security_headers": {
+            "present": {},
+            "missing": ["Content-Security-Policy"]
+        },
+        "assessments": {}
+    }
+
+    findings = build_web_findings(web_result)
+
+    assert len(findings) == 1
+    assert findings[0]["header"] == "Content-Security-Policy"
+    assert findings[0]["status"] == "missing"

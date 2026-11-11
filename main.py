@@ -91,10 +91,10 @@ if __name__ == "__main__":
                 
                 for header, assessment in web_check["assessments"].items():
                     print(f"{header} : {assessment['status']}")
-                    print(f"Reason : {assessment['reason']}")
-                print("")
+                    print(f"Reason : {assessment['reason']}\n")
+                
                 for header in web_check["security_headers"]["missing"]:
-                    print(f"{header} : MISSING")
+                    print(f"{header} : MISSING\n")
 
                 
                 

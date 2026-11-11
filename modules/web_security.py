@@ -142,6 +142,8 @@ def check_web_security(target, port, *, use_https=False):
         assessments = assess_security_header_values(header_analysis)
         result["security_headers"] = header_analysis
         result["assessments"] = assessments
+        result["findings"] = build_web_findings(result)
+
     except (OSError, http.client.HTTPException) as error:
         result["error"] = f"HTTP request failed: {error}"
     finally:
@@ -149,3 +151,36 @@ def check_web_security(target, port, *, use_https=False):
             connection.close()
 
     return result
+
+def build_web_findings(web_result):
+    security_headers = web_result["security_headers"]
+
+    present_headers = security_headers["present"]
+    missing_headers = security_headers["missing"]
+
+    assessments = web_result["assessments"]
+
+    findings = []
+
+    for header in missing_headers:
+        finding = {
+            "header" : header,
+            "status" : "missing",
+            "observed_value" : None,
+            "reason" : "Headder was not provided"
+        }
+        findings.append(finding)
+
+    for header, assessment in assessments.items():
+        if assessment["status"] == "review":
+            observed_value = present_headers.get(header)
+
+            finding = {
+                "header" : header,
+                "status" : "review",
+                "observed_value" : observed_value,
+                "reason" : assessment.get("reason")
+            }
+
+            findings.append(finding)
+    return findings
