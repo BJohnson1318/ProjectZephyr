@@ -251,3 +251,6 @@ def test_failed_http_request_has_no_findings(monkeypatch):
     result = web_security.check_web_security("127.0.0.1", 8000)
 
     assert "error" in result
+    assert "findings" not in result
+    assert "assessments" not in result
+    connection.close.assert_called_once()
