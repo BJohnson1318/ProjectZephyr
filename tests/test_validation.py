@@ -1,11 +1,10 @@
-
 import pytest
 
+from modules.validation import validate_web_finding
 from modules.web_security import (
     analyze_security_headers,
     assess_security_header_values,
-    build_web_findings,
-    validate_web_finding,
+    build_web_findings
 )
 
 
@@ -391,3 +390,16 @@ def test_generated_findings_are_supported():
         )
 
         assert validation["validation_status"] == "supported"
+
+def test_none_assessments_returns_inconclusive(
+    review_finding,
+    review_web_result
+):
+    review_web_result["assessments"] = None
+
+    result = validate_web_finding(
+        review_finding,
+        review_web_result
+    )
+
+    assert result["validation_status"] == "inconclusive"
