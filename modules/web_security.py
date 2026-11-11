@@ -136,9 +136,12 @@ def check_web_security(target, port, *, use_https=False):
         connection.request("HEAD", "/")
         response = connection.getresponse()
         result["status"] = response.status
-        result["security_headers"] = analyze_security_headers(
+        header_analysis = analyze_security_headers(
             response.getheaders(), use_https=use_https
         )
+        assessments = assess_security_header_values(header_analysis)
+        result["security_headers"] = header_analysis
+        result["assessments"] = assessments
     except (OSError, http.client.HTTPException) as error:
         result["error"] = f"HTTP request failed: {error}"
     finally:

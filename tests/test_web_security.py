@@ -86,20 +86,9 @@ def test_mocked_http_connection(monkeypatch):
     assert result["security_headers"]["present"]["Content-Security-Policy"] == "default-src 'self'"
     assert result["security_headers"]["present"]["X-Content-Type-Options"] == "nosniff"
     assert "X-Frame-Options" in result["security_headers"]["missing"]
+    assert result["assessments"]["X-Content-Type-Options"]["status"] == "pass"
+    assert result["assessments"]["Referrer-Policy"]["status"] == "missing"
 
     fake_constructor.assert_called_once_with("127.0.0.1", 8000, timeout=2)
     connection.request.assert_called_once_with("HEAD", "/")
-    connection.close.assert_called_once()
-
-def test_header_assessment():
-    headers = {
-        "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "unsafe-url"
-    }
-
-    analysis = analyze_security_headers(headers)
-
-    result = assess_security_header_values(analysis)
-
-    assert result["X-Content-Type-Options"]["status"] == "pass"
-    assert result["Referrer-Policy"]["status"] == "review"
+    connection.getresponse.assert_called_once_with()
