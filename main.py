@@ -22,9 +22,10 @@ def banner():
 def setup_parser():
     parser = argparse.ArgumentParser(description="Project Zephyr - Penetration Testing Framework")
     parser.add_argument("--version", action="version", version="Project Zephyr v0.0.1")
-    parser.add_argument("--module", choices=["recon"])
+    parser.add_argument("--module", choices=["recon","web"])
     parser.add_argument("--target")
     parser.add_argument("--ports", default="8000")
+    parser.add_argument("--https", action="store_true")
     return parser
 
 # creates and stores all of the log information when running the program
@@ -48,11 +49,11 @@ if __name__ == "__main__":
     logger = logging.getLogger(__name__)
     logger.info("Project Zephyr initialized")
     banner()
-    validated_target = validate_target(args.target)
 
     if args.module == "recon":
         try:
             port_range = parse_port_spec(args.ports)
+            validated_target = validate_target(args.target)
 
             run_recon(validated_target, port_range)
 
@@ -66,19 +67,22 @@ if __name__ == "__main__":
     elif args.module == "web":
         try:
             port_range = parse_port_spec(args.ports)
+            validated_target = validate_target(args.target)
 
-            if port_range != 1:
-                port_range = port_range[0]
+            if len(port_range) != 1:
                 raise ValueError(
                     "Web security checks require exactly one port"
                 )
-            web_check = check_web_security(validated_target, port_range,True)
+            else:
+                selected_port = port_range[0]
+
+            web_check = check_web_security(validated_target, selected_port,use_https=args.https)
 
             if "error" in web_check:
-                print(f"Error occured : {web_check["error"]}")
+                print(f"Error occured : {web_check['error']}")
             else:
                 print(f"Target : {validated_target}")
-                print(f"Port : {port_range[0]}")
+                print(f"Port : {selected_port}")
 
                 for header, value in web_check["security_headers"]["present"].items():
                     print(f"{header} : {value}")                
@@ -86,6 +90,11 @@ if __name__ == "__main__":
                 for header, assessment in web_check["assessments"].items():
                     print(f"{header} : {assessment['status']}")
                     print(f"Reason : {assessment['reason']}")
+
+                for header in web_check["security_headers"]["missing"]:
+                    print(f"{header} : MISSING")
+
+                
                 
         except ValueError as error:
             print(error)
