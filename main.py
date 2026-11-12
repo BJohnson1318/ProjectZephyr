@@ -96,6 +96,29 @@ if __name__ == "__main__":
                 for header in web_check["security_headers"]["missing"]:
                     print(f"{header} : MISSING\n")
 
+                print("=" * 40)
+                print("       FINDING VALIDATION RESULTS")
+                print("=" * 40)
+                print()
+
+                validated_findings = web_check["validation"]["validated_findings"]
+
+                # Handle scans that generated no findings
+                if not validated_findings:
+                    print("No findings required validation.\n")
+
+                else:
+                    # Display each validated finding
+                    for item in validated_findings:
+                        print(f"Header : {item['header']}")
+                        print(f"Finding Status : {item['finding_status']}")
+                        print(f"Validation Status : {item['validation_status']}")
+                        print(f"Reason : {item['reason']}\n")
+
+        except ValueError as error:
+            print(error)
+            sys.exit(1)
+
                 
                 
         except ValueError as error:
