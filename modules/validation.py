@@ -71,3 +71,50 @@ def validate_web_finding(finding, web_result):
 
     else:
         return validation
+
+
+def validate_web_findings(web_result):
+    result = {
+        "validated_findings": []
+    }
+
+    # Ensure the web result is valid.
+    if not isinstance(web_result, dict):
+        result["error"] = "Web result data is unavailable"
+        return result
+
+    # Preserve HTTP errors without attempting validation.
+    if "error" in web_result:
+        result["error"] = web_result["error"]
+        return result
+
+    # Retrieve the findings list.
+    findings = web_result.get("findings")
+
+    if not isinstance(findings, list):
+        result["error"] = "Findings data is unavailable or invalid"
+        return result
+
+    # Validate every finding using the existing function.
+    for index, finding in enumerate(findings):
+
+        if (
+            not isinstance(finding, dict)
+            or not isinstance(finding.get("header"), (str, type(None)))
+            or not isinstance(finding.get("status"), (str, type(None)))
+        ):
+            validation = {
+                "header": None,
+                "finding_status": None,
+                "validation_status": "inconclusive",
+                "reason": f"Malformed finding at index {index}"
+            }
+        else:
+            validation = validate_web_finding(
+                finding,
+                web_result
+            )
+
+        result["validated_findings"].append(validation)
+
+    return result

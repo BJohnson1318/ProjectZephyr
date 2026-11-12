@@ -1,6 +1,11 @@
 import pytest
 
-from modules.validation import validate_web_finding
+
+from modules.validation import (
+    validate_web_finding,
+    validate_web_findings
+)
+
 from modules.web_security import (
     analyze_security_headers,
     assess_security_header_values,
@@ -403,3 +408,165 @@ def test_none_assessments_returns_inconclusive(
     )
 
     assert result["validation_status"] == "inconclusive"
+
+def test_batch_validation_one_supported(
+    missing_finding, missing_web_result
+):
+    missing_web_result["findings"] = [missing_finding]
+
+    result = validate_web_findings(missing_web_result)
+
+    assert len(result["validated_findings"]) == 1
+    assert result["validated_findings"][0]["validation_status"] == "supported"
+    assert result["validated_findings"][0]["header"] == "Content-Security-Policy"
+    assert "error" not in result
+
+
+def test_batch_validation_multiple_findings(
+    missing_finding,
+    missing_web_result,
+    review_finding,
+    review_web_result
+):
+    web_result = {
+        "security_headers": {
+            "present": {
+                "X-Content-Type-Options": "enabled"
+            },
+            "missing": ["Content-Security-Policy"]
+        },
+        "assessments": review_web_result["assessments"],
+        "findings": [
+            missing_finding,
+            review_finding
+        ]
+    }
+
+    result = validate_web_findings(web_result)
+
+    assert len(result["validated_findings"]) == 2
+
+    assert result["validated_findings"][0]["validation_status"] == "supported"
+    assert result["validated_findings"][0]["finding_status"] == "missing"
+
+    assert result["validated_findings"][1]["validation_status"] == "supported"
+    assert result["validated_findings"][1]["finding_status"] == "review"
+
+    assert "error" not in result
+
+
+def test_batch_validation_contradicted(
+    review_finding, review_web_result
+):
+    review_finding["observed_value"] = "nosniff"
+
+    review_web_result["findings"] = [review_finding]
+
+    result = validate_web_findings(review_web_result)
+
+    assert len(result["validated_findings"]) == 1
+    assert result["validated_findings"][0]["validation_status"] == "contradicted"
+
+
+def test_batch_validation_inconclusive(missing_finding):
+    web_result = {
+        "findings": [missing_finding]
+    }
+
+    result = validate_web_findings(web_result)
+
+    assert len(result["validated_findings"]) == 1
+    assert result["validated_findings"][0]["validation_status"] == "inconclusive"
+
+
+def test_batch_validation_empty_findings():
+    web_result = {
+        "security_headers": {
+            "present": {},
+            "missing": []
+        },
+        "assessments": {},
+        "findings": []
+    }
+
+    result = validate_web_findings(web_result)
+
+    assert result["validated_findings"] == []
+    assert "error" not in result
+
+
+def test_batch_validation_http_error(missing_finding):
+    web_result = {
+        "error": "HTTP request failed: Connection refused",
+        "findings": [missing_finding]
+    }
+
+    result = validate_web_findings(web_result)
+
+    assert result["validated_findings"] == []
+    assert result["error"] == "HTTP request failed: Connection refused"
+
+
+def test_batch_validation_missing_findings():
+    web_result = {
+        "security_headers": {
+            "present": {},
+            "missing": []
+        },
+        "assessments": {}
+    }
+
+    result = validate_web_findings(web_result)
+
+    assert result["validated_findings"] == []
+    assert "error" in result
+
+
+@pytest.mark.parametrize(
+    "invalid_findings",
+    [
+        None,
+        "not a list",
+        {},
+        123,
+        ()
+    ]
+)
+def test_batch_validation_invalid_findings(invalid_findings):
+    web_result = {
+        "findings": invalid_findings
+    }
+
+    result = validate_web_findings(web_result)
+
+    assert result["validated_findings"] == []
+    assert "error" in result
+
+
+def test_batch_validation_malformed_item(
+    missing_finding, missing_web_result
+):
+    missing_web_result["findings"] = [
+        missing_finding,
+        None,
+        {"header": [], "status": "missing"}
+    ]
+
+    result = validate_web_findings(missing_web_result)
+
+    assert len(result["validated_findings"]) == 3
+
+    assert result["validated_findings"][0]["validation_status"] == "supported"
+
+    assert result["validated_findings"][1]["validation_status"] == "inconclusive"
+    assert "Malformed finding" in result["validated_findings"][1]["reason"]
+
+    assert result["validated_findings"][2]["validation_status"] == "inconclusive"
+    assert "Malformed finding" in result["validated_findings"][2]["reason"]
+
+
+def test_batch_validation_invalid_web_result():
+    result = validate_web_findings(None)
+
+    assert result["validated_findings"] == []
+    assert "error" in result
