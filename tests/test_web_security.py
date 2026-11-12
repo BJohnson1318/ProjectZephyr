@@ -162,6 +162,7 @@ def test_build_no_findings():
     assert build_web_findings(web_result) == []
 
 
+
 def test_mocked_http_connection(monkeypatch):
     response = MagicMock()
     response.status = 200
@@ -172,7 +173,9 @@ def test_mocked_http_connection(monkeypatch):
 
     connection = MagicMock()
     connection.getresponse.return_value = response
+
     fake_constructor = MagicMock(return_value=connection)
+
     monkeypatch.setattr(
         web_security.http.client,
         "HTTPConnection",
@@ -181,32 +184,76 @@ def test_mocked_http_connection(monkeypatch):
 
     result = web_security.check_web_security("127.0.0.1", 8000)
 
+    # Verify general HTTP information
     assert result["target"] == "127.0.0.1"
     assert result["port"] == 8000
     assert result["protocol"] == "http"
     assert result["status"] == 200
-    assert result["security_headers"]["present"]["Content-Security-Policy"] == "default-src 'self'"
-    assert result["security_headers"]["present"]["X-Content-Type-Options"] == "nosniff"
-    assert "X-Frame-Options" in result["security_headers"]["missing"]
-    assert result["assessments"]["X-Content-Type-Options"]["status"] == "pass"
-    assert result["assessments"]["Referrer-Policy"]["status"] == "missing"
 
-    # Successful requests include findings for missing headers, not passing ones.
+    # Verify security header analysis
+    assert (
+        result["security_headers"]["present"]["Content-Security-Policy"]
+        == "default-src 'self'"
+    )
+
+    assert (
+        result["security_headers"]["present"]["X-Content-Type-Options"]
+        == "nosniff"
+    )
+
+    assert "X-Frame-Options" in result["security_headers"]["missing"]
+
+    # Verify header assessments
+    assert (
+        result["assessments"]["X-Content-Type-Options"]["status"]
+        == "pass"
+    )
+
+    assert (
+        result["assessments"]["Referrer-Policy"]["status"]
+        == "missing"
+    )
+
+    # Verify generated findings
     assert "findings" in result
+
     assert any(
         finding["header"] == "Referrer-Policy"
         and finding["status"] == "missing"
         for finding in result["findings"]
     )
+
     assert not any(
         finding["header"] == "X-Content-Type-Options"
         for finding in result["findings"]
     )
-    fake_constructor.assert_called_once_with("127.0.0.1", 8000, timeout=2)
+
+    assert "validation" in result
+
+    validated = result["validation"]["validated_findings"]
+
+    assert isinstance(validated, list)
+    assert len(validated) > 0
+
+    assert any(
+        item["header"] == "Referrer-Policy"
+        and item["finding_status"] == "missing"
+        and item["validation_status"] == "supported"
+        for item in validated
+    )
+
+    assert "error" not in result["validation"]
+
+    fake_constructor.assert_called_once_with(
+        "127.0.0.1", 8000, timeout=2
+    )
+
     connection.request.assert_called_once_with("HEAD", "/")
     connection.getresponse.assert_called_once_with()
     response.getheaders.assert_called_once_with()
     connection.close.assert_called_once_with()
+
+
 
 
 def test_mocked_http_review_finding(monkeypatch):
@@ -218,6 +265,7 @@ def test_mocked_http_review_finding(monkeypatch):
 
     connection = MagicMock()
     connection.getresponse.return_value = response
+
     monkeypatch.setattr(
         web_security.http.client,
         "HTTPConnection",
@@ -226,22 +274,48 @@ def test_mocked_http_review_finding(monkeypatch):
 
     result = web_security.check_web_security("127.0.0.1", 8000)
 
-    assert result["assessments"]["X-Content-Type-Options"]["status"] == "review"
+    # Verify assessment identifies a value for review
+    assert (
+        result["assessments"]["X-Content-Type-Options"]["status"]
+        == "review"
+    )
+
+    # Verify the review finding is generated
     review_findings = [
-        finding for finding in result["findings"]
+        finding
+        for finding in result["findings"]
         if finding["header"] == "X-Content-Type-Options"
     ]
+
     assert len(review_findings) == 1
     assert review_findings[0]["status"] == "review"
     assert review_findings[0]["observed_value"] == "enabled"
+
+    assert "validation" in result
+
+    validated = result["validation"]["validated_findings"]
+
+    assert any(
+        item["header"] == "X-Content-Type-Options"
+        and item["finding_status"] == "review"
+        and item["validation_status"] == "supported"
+        for item in validated
+    )
+
+    assert "error" not in result["validation"]
+
     connection.request.assert_called_once_with("HEAD", "/")
     connection.close.assert_called_once_with()
+
+
 
 
 def test_failed_http_request_has_no_findings(monkeypatch):
     connection = MagicMock()
     connection.request.side_effect = ConnectionRefusedError("refused")
+
     fake_constructor = MagicMock(return_value=connection)
+
     monkeypatch.setattr(
         web_security.http.client,
         "HTTPConnection",
@@ -250,7 +324,13 @@ def test_failed_http_request_has_no_findings(monkeypatch):
 
     result = web_security.check_web_security("127.0.0.1", 8000)
 
+    # Verify the HTTP error is reported
     assert "error" in result
+
+    # Verify no scan findings or assessments are generated
     assert "findings" not in result
     assert "assessments" not in result
+
+    assert "validation" not in result
+
     connection.close.assert_called_once()

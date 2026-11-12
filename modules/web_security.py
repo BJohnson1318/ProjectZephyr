@@ -1,5 +1,6 @@
 import http.client
 from modules.target import validate_target
+from modules.validation import validate_web_findings
 
 
 # Header names are stored in lowercase so lookups are case-insensitive.
@@ -143,6 +144,7 @@ def check_web_security(target, port, *, use_https=False):
         result["security_headers"] = header_analysis
         result["assessments"] = assessments
         result["findings"] = build_web_findings(result)
+        result["validation"] = validate_web_findings(result)
 
     except (OSError, http.client.HTTPException) as error:
         result["error"] = f"HTTP request failed: {error}"
