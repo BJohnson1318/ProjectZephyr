@@ -42,6 +42,28 @@ def setup_logging() -> Path:
     )
     return log_file
 
+
+# Displays the results of finding validation
+def display_validation_results(validation):
+    print("=" * 40)
+    print("       FINDING VALIDATION RESULTS")
+    print("=" * 40)
+    print()
+
+    if "error" in validation:
+        print(f"Validation Error : {validation['error']}\n")
+
+    elif not validation["validated_findings"]:
+        print("No findings required validation.\n")
+
+    else:
+        for item in validation["validated_findings"]:
+            print(f"Header : {item['header']}")
+            print(f"Finding Status : {item['finding_status']}")
+            print(f"Validation Status : {item['validation_status']}")
+            print(f"Reason : {item['reason']}\n")
+
+
 if __name__ == "__main__":
     parser = setup_parser()
     args = parser.parse_args()
@@ -96,35 +118,17 @@ if __name__ == "__main__":
                 for header in web_check["security_headers"]["missing"]:
                     print(f"{header} : MISSING\n")
 
-                print("=" * 40)
-                print("       FINDING VALIDATION RESULTS")
-                print("=" * 40)
-                print()
-
-                validated_findings = web_check["validation"]["validated_findings"]
-
-                # Handle scans that generated no findings
-                if not validated_findings:
-                    print("No findings required validation.\n")
-
-                else:
-                    # Display each validated finding
-                    for item in validated_findings:
-                        print(f"Header : {item['header']}")
-                        print(f"Finding Status : {item['finding_status']}")
-                        print(f"Validation Status : {item['validation_status']}")
-                        print(f"Reason : {item['reason']}\n")
+                # Retrieve and display validation results
+                validation = web_check["validation"]
+                display_validation_results(validation)
 
         except ValueError as error:
             print(error)
             sys.exit(1)
 
-                
-                
-        except ValueError as error:
-            print(error)
-            sys.exit(1)
         except Exception:
-            logger.exception("An unexpected error occurred while running the reconnaissance module")
+            logger.exception(
+                "An unexpected error occurred while running the web security module"
+            )
             print("An error occurred. Check logs/zephyr.log")
             sys.exit(1)
