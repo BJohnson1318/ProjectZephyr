@@ -441,20 +441,25 @@ def format_report_text(report):
 
         validation = data.get("validation")
 
-        if isinstance(validation, dict):
-            validated_findings = validation.get(
-                "validated_findings"
-            )
+        # Validation results are unavailable by default.
+        validated_findings = None
 
+        if isinstance(validation, dict):
+
+            # Validation errors take priority over results.
             if "error" in validation:
                 lines.append(
                     f"Validation Error: {validation['error']}"
                 )
-        else:
-            validated_findings = None
 
-        if not isinstance(validated_findings, list):
-            validated_findings = None
+            else:
+                # Only use validation results when no error exists.
+                candidate = validation.get(
+                    "validated_findings"
+                )
+
+                if isinstance(candidate, list):
+                    validated_findings = candidate
 
         findings = data.get("findings")
 
