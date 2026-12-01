@@ -1392,3 +1392,59 @@ def test_format_report_does_not_print(
     assert captured.err == ""
     assert isinstance(formatted, str)
     assert formatted.endswith("\n")
+
+# --------------------------------------------------
+# Validation errors take priority over results
+# --------------------------------------------------
+
+def test_format_validation_error_takes_priority():
+    scan_result = {
+        "target": "127.0.0.1",
+        "port": 8000,
+        "protocol": "http",
+        "status": 200,
+        "findings": [
+            {
+                "header": "Content-Security-Policy",
+                "status": "missing",
+                "observed_value": None,
+                "reason": "Header was not provided"
+            }
+        ],
+        "validation": {
+            "validated_findings": [
+                {
+                    "header": "Content-Security-Policy",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                }
+            ],
+            "error": "Validation failed"
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+    formatted = format_report_text(report)
+
+    # The overall scan completed.
+    assert report["scan_status"] == "completed"
+
+    # The validation error makes the summary unavailable.
+    assert report["summary"] is None
+
+    # Display the error instead of unreliable validation results.
+    assert "Validation Error: Validation failed" in formatted
+    assert "Validation: Supported" not in formatted
+    assert "Validation: Unavailable" in formatted
+
+    # The original security finding remains visible.
+    assert "Header: Content-Security-Policy" in formatted
+    assert "Finding: Missing" in formatted
+    assert "Finding Reason: Header was not provided" in formatted
+
+    # Do not display the reason from the unreliable validation.
+    assert "Reason: Missing header confirmed" not in formatted
+
+    # Preserve the original scan evidence.
+    assert report["data"] == scan_result
