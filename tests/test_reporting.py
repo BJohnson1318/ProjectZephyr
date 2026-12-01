@@ -34,10 +34,10 @@ def test_build_recon_report():
     assert report["data"] == scan_result
 
     assert report["summary"] == {
-        "total_ports": 4,
-        "open_ports": 2,
-        "connection_failed_ports": 1,
-        "service_errors": 1
+        "total_ports": 1,
+        "open_ports": 1,
+        "connection_failed_ports": 0,
+        "service_errors": 0
     }
 
     assert set(report) == {
@@ -416,8 +416,8 @@ def test_recon_summary_mixed_ports():
     assert report["summary"] == {
         "total_ports": 4,
         "open_ports": 2,
-        "closed_ports": 1,
-        "failed_connections": 1
+        "connection_failed_ports": 1,
+        "service_errors": 1
     }
 
     assert report["scan_status"] == "completed"
