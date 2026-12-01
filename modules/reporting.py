@@ -1,3 +1,4 @@
+
 from copy import deepcopy
 
 
@@ -6,30 +7,50 @@ from copy import deepcopy
 # --------------------------------------------------
 
 def summarize_recon(scan_result):
-    ports = scan_result.get("ports", [])
+    if not isinstance(scan_result, dict):
+        return None
 
+    ports = scan_result.get("ports")
+
+    # Missing or invalid port data is not an empty scan.
     if not isinstance(ports, list):
-        ports = []
+        return None
+
+    valid_states = {
+        "open",
+        "Connection Failed",
+        "closed"
+    }
+
+    # Reject malformed port entries rather than skipping them.
+    for port in ports:
+        if not isinstance(port, dict):
+            return None
+
+        state = port.get("state")
+
+        if not isinstance(state, str):
+            return None
+
+        if state not in valid_states:
+            return None
 
     summary = {
         "total_ports": len(ports),
 
         "open_ports": sum(
             1 for port in ports
-            if isinstance(port, dict)
-            and port.get("state") == "open"
+            if port["state"] == "open"
         ),
 
-        "closed_ports": sum(
+        "connection_failed_ports": sum(
             1 for port in ports
-            if isinstance(port, dict)
-            and port.get("state") == "closed"
+            if port["state"] == "Connection Failed"
         ),
 
-        "failed_connections": sum(
+        "service_errors": sum(
             1 for port in ports
-            if isinstance(port, dict)
-            and port.get("state") == "Connection Failed"
+            if "error" in port
         )
     }
 
@@ -41,52 +62,93 @@ def summarize_recon(scan_result):
 # --------------------------------------------------
 
 def summarize_web(scan_result):
-    findings = scan_result.get("findings", [])
+    if not isinstance(scan_result, dict):
+        return None
 
+    findings = scan_result.get("findings")
+    validation = scan_result.get("validation")
+
+    # Both findings and validation data are required.
     if not isinstance(findings, list):
-        findings = []
-
-    validation = scan_result.get("validation", {})
+        return None
 
     if not isinstance(validation, dict):
-        validation = {}
+        return None
 
-    validated_findings = validation.get("validated_findings", [])
+    # A validation error makes its summary unreliable.
+    if "error" in validation:
+        return None
+
+    validated_findings = validation.get(
+        "validated_findings"
+    )
 
     if not isinstance(validated_findings, list):
-        validated_findings = []
+        return None
+
+    valid_finding_statuses = {
+        "missing",
+        "review"
+    }
+
+    valid_validation_statuses = {
+        "supported",
+        "contradicted",
+        "inconclusive"
+    }
+
+    # Do not silently ignore malformed findings.
+    for finding in findings:
+        if not isinstance(finding, dict):
+            return None
+
+        status = finding.get("status")
+
+        if (
+            not isinstance(status, str)
+            or status not in valid_finding_statuses
+        ):
+            return None
+
+    # Do not silently ignore malformed validations.
+    for item in validated_findings:
+        if not isinstance(item, dict):
+            return None
+
+        status = item.get("validation_status")
+
+        if (
+            not isinstance(status, str)
+            or status not in valid_validation_statuses
+        ):
+            return None
 
     summary = {
         "total_findings": len(findings),
 
         "missing": sum(
             1 for finding in findings
-            if isinstance(finding, dict)
-            and finding.get("status") == "missing"
+            if finding["status"] == "missing"
         ),
 
         "review": sum(
             1 for finding in findings
-            if isinstance(finding, dict)
-            and finding.get("status") == "review"
+            if finding["status"] == "review"
         ),
 
         "supported": sum(
             1 for item in validated_findings
-            if isinstance(item, dict)
-            and item.get("validation_status") == "supported"
+            if item["validation_status"] == "supported"
         ),
 
         "contradicted": sum(
             1 for item in validated_findings
-            if isinstance(item, dict)
-            and item.get("validation_status") == "contradicted"
+            if item["validation_status"] == "contradicted"
         ),
 
         "inconclusive": sum(
             1 for item in validated_findings
-            if isinstance(item, dict)
-            and item.get("validation_status") == "inconclusive"
+            if item["validation_status"] == "inconclusive"
         )
     }
 
@@ -120,9 +182,9 @@ def build_scan_report(module, scan_result):
     else:
         scan_status = "completed"
 
-    # Build a summary only when the scan completed.
+    # Failed scans cannot produce reliable summaries.
     if scan_status == "failed":
-        summary = {}
+        summary = None
 
     elif module == "recon":
         summary = summarize_recon(scan_result)
@@ -130,7 +192,7 @@ def build_scan_report(module, scan_result):
     else:
         summary = summarize_web(scan_result)
 
-    # Construct the standardized report.
+    # Preserve the original results without modifying them.
     report = {
         "schema_version": "1.0",
         "module": module,

@@ -34,10 +34,10 @@ def test_build_recon_report():
     assert report["data"] == scan_result
 
     assert report["summary"] == {
-        "total_ports": 1,
-        "open_ports": 1,
-        "closed_ports": 0,
-        "failed_connections": 0
+        "total_ports": 4,
+        "open_ports": 2,
+        "connection_failed_ports": 1,
+        "service_errors": 1
     }
 
     assert set(report) == {
@@ -105,7 +105,7 @@ def test_build_failed_web_report():
 
     assert report["module"] == "web"
     assert report["target"] == "127.0.0.1"
-    assert report["summary"] == {}
+    assert report["summary"] is None
     assert report["data"] == scan_result
 
     assert (
@@ -435,8 +435,8 @@ def test_recon_summary_empty_ports():
     assert report["summary"] == {
         "total_ports": 0,
         "open_ports": 0,
-        "closed_ports": 0,
-        "failed_connections": 0
+        "connection_failed_ports": 0,
+        "service_errors": 0
     }
 
 
@@ -529,7 +529,7 @@ def test_failed_scan_summary_unavailable(module):
     report = build_scan_report(module, scan_result)
 
     assert report["scan_status"] == "failed"
-    assert report["summary"] == {}
+    assert report["summary"] is None
     assert report["data"] == scan_result
 
 
@@ -554,14 +554,15 @@ def test_nested_validation_error_preserved_in_summary():
 
     report = build_scan_report("web", scan_result)
 
-    # A nested validation error does not fail the scan.
+    # The scan completed, even though validation failed.
     assert report["scan_status"] == "completed"
 
-    # The original finding is still counted.
-    assert report["summary"]["total_findings"] == 1
-    assert report["summary"]["missing"] == 1
+    # Validation errors make the summary unavailable.
+    assert report["summary"] is None
 
-    # The validation error is preserved in the raw data.
+    # Preserve the original findings and error.
+    assert report["data"]["findings"] == scan_result["findings"]
+
     assert (
         report["data"]["validation"]["error"]
         == "Findings data is unavailable"
@@ -583,8 +584,214 @@ def test_web_summary_malformed_collections_safe():
 
     report = build_scan_report("web", scan_result)
 
-    assert report["summary"]["total_findings"] == 0
-    assert report["summary"]["supported"] == 0
+    assert report["scan_status"] == "completed"
+    assert report["summary"] is None
 
-    # Preserve the original data, even if it is malformed.
+    # The original malformed data must be preserved.
+    assert report["data"] == scan_result
+
+# --------------------------------------------------
+# Reporting Task 2 - Missing evidence regression tests
+# --------------------------------------------------
+
+def test_missing_findings_does_not_mean_zero():
+    scan_result = {
+        "target": "127.0.0.1",
+        "validation": {
+            "validated_findings": []
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["scan_status"] == "completed"
+    assert report["summary"] is None
+    assert report["data"] == scan_result
+
+
+def test_missing_ports_does_not_mean_zero():
+    scan_result = {
+        "target": "127.0.0.1"
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["scan_status"] == "completed"
+    assert report["summary"] is None
+
+
+def test_missing_validation_does_not_mean_zero():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": []
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["scan_status"] == "completed"
+    assert report["summary"] is None
+
+
+# --------------------------------------------------
+# Invalid reconnaissance evidence
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "invalid_ports",
+    [
+        None,
+        {},
+        "invalid",
+        123
+    ]
+)
+def test_invalid_ports_summary_unavailable(invalid_ports):
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": invalid_ports
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["summary"] is None
+    assert report["data"]["ports"] == invalid_ports
+
+
+@pytest.mark.parametrize(
+    "invalid_port",
+    [
+        None,
+        "invalid",
+        {},
+        {"state": None},
+        {"state": "unknown"}
+    ]
+)
+def test_malformed_port_entry_summary_unavailable(invalid_port):
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": [
+            {"port": 8000, "state": "open"},
+            invalid_port
+        ]
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["summary"] is None
+    assert report["data"] == scan_result
+
+
+def test_service_error_on_open_port():
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": [
+            {
+                "port": 8000,
+                "state": "open",
+                "error": "Service identification failed"
+            },
+            {
+                "port": 8001,
+                "state": "Connection Failed"
+            }
+        ]
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["summary"] == {
+        "total_ports": 2,
+        "open_ports": 1,
+        "connection_failed_ports": 1,
+        "service_errors": 1
+    }
+
+
+# --------------------------------------------------
+# Invalid web security evidence
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "invalid_finding",
+    [
+        None,
+        "invalid",
+        {},
+        {"status": None},
+        {"status": "unknown"}
+    ]
+)
+def test_malformed_finding_summary_unavailable(invalid_finding):
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [invalid_finding],
+        "validation": {
+            "validated_findings": []
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["summary"] is None
+    assert report["data"] == scan_result
+
+
+@pytest.mark.parametrize(
+    "invalid_validation",
+    [
+        None,
+        {},
+        {"validated_findings": None},
+        {"validated_findings": "invalid"},
+        {
+            "validated_findings": [],
+            "error": "Validation failed"
+        }
+    ]
+)
+def test_invalid_validation_summary_unavailable(
+    invalid_validation
+):
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [],
+        "validation": invalid_validation
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["summary"] is None
+    assert report["data"] == scan_result
+
+
+@pytest.mark.parametrize(
+    "invalid_item",
+    [
+        None,
+        "invalid",
+        {},
+        {"validation_status": None},
+        {"validation_status": "unknown"}
+    ]
+)
+def test_malformed_validation_item_summary_unavailable(
+    invalid_item
+):
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [
+            {
+                "header": "Content-Security-Policy",
+                "status": "missing"
+            }
+        ],
+        "validation": {
+            "validated_findings": [invalid_item]
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["summary"] is None
     assert report["data"] == scan_result
