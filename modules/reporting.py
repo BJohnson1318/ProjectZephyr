@@ -209,11 +209,6 @@ def build_scan_report(module, scan_result):
 # --------------------------------------------------
 
 def export_report_json(report, output_path):
-    # Verify that the report is a dictionary.
-    if not isinstance(report, dict):
-        raise ValueError("Report must be a dictionary")
-
-    # Verify that all required report fields exist.
     required_fields = {
         "schema_version",
         "module",
@@ -223,35 +218,27 @@ def export_report_json(report, output_path):
         "data"
     }
 
-    missing_fields = required_fields - report.keys()
+    # Validate the report.
+    if not isinstance(report, dict):
+        raise ValueError("Report must be a dictionary")
 
-    if missing_fields:
-        raise ValueError(
-            "Report is missing required fields: "
-            + ", ".join(sorted(missing_fields))
-        )
+    if not required_fields.issubset(report):
+        raise ValueError("Report is missing required fields")
 
-    # Verify that the output path is valid and nonempty.
-    if (
-        not isinstance(output_path, (str, Path))
-        or not str(output_path).strip()
-    ):
-        raise ValueError(
-            "Output path must be a nonempty string or Path"
-        )
+    # Validate the output path.
+    if not isinstance(output_path, (str, Path)):
+        raise ValueError("Output path must be a string or Path")
+
+    if not str(output_path).strip():
+        raise ValueError("Output path cannot be empty")
 
     destination = Path(output_path)
 
-    # Reject directory-only paths.
     if not destination.name:
-        raise ValueError(
-            "Output path must specify a file"
-        )
+        raise ValueError("Output path must specify a file")
 
-    # Serialize before creating directories or files.
-    # This prevents serialization errors from leaving
-    # empty or incomplete output files.
-    json_text = json.dumps(
+    # Serialize BEFORE creating a file.
+    json_content = json.dumps(
         report,
         indent=4,
         ensure_ascii=False,
@@ -264,10 +251,9 @@ def export_report_json(report, output_path):
         exist_ok=True
     )
 
-    # Exclusive creation prevents overwriting files.
+    # "x" mode refuses to overwrite existing files.
     with destination.open("x", encoding="utf-8") as file:
-        file.write(json_text)
+        file.write(json_content)
         file.write("\n")
 
-    # Return the path to the saved report.
     return destination
