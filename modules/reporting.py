@@ -257,3 +257,287 @@ def export_report_json(report, output_path):
         file.write("\n")
 
     return destination
+
+
+# --------------------------------------------------
+# Format a human-readable scan report
+# --------------------------------------------------
+
+def format_report_text(report):
+    required_fields = {
+        "schema_version",
+        "module",
+        "target",
+        "scan_status",
+        "summary",
+        "data"
+    }
+
+    # Validate the standardized report.
+    if not isinstance(report, dict):
+        raise ValueError("Report must be a dictionary")
+
+    if not required_fields.issubset(report):
+        raise ValueError("Report is missing required fields")
+
+    module = report["module"]
+    target = report["target"]
+    status = report["scan_status"]
+    summary = report["summary"]
+    data = report["data"]
+
+    if module not in ("recon", "web"):
+        raise ValueError("Unsupported report module")
+
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("Report target is invalid")
+
+    if status not in ("completed", "failed"):
+        raise ValueError("Invalid scan status")
+
+    if summary is not None and not isinstance(summary, dict):
+        raise ValueError("Invalid report summary")
+
+    if not isinstance(data, dict):
+        raise ValueError("Report data must be a dictionary")
+
+    module_names = {
+        "recon": "Reconnaissance",
+        "web": "Web Security"
+    }
+
+    # Build the report as a list of text lines.
+    lines = [
+        "=" * 40,
+        "        PROJECT ZEPHYR REPORT",
+        "=" * 40,
+        "",
+        f"Module: {module_names[module]}",
+        f"Target: {target}",
+        f"Status: {status.capitalize()}",
+        "",
+        "SCAN SUMMARY",
+        "-" * 40
+    ]
+
+    # Display summary information.
+    if summary is None:
+        lines.append("Summary unavailable.")
+
+    else:
+        if module == "recon":
+            summary_labels = {
+                "total_ports": "Total Ports",
+                "open_ports": "Open Ports",
+                "connection_failed_ports": "Connection Failed Ports",
+                "service_errors": "Service Errors"
+            }
+
+        else:
+            summary_labels = {
+                "total_findings": "Total Findings",
+                "missing": "Missing Headers",
+                "review": "Review Findings",
+                "supported": "Supported",
+                "contradicted": "Contradicted",
+                "inconclusive": "Inconclusive"
+            }
+
+        for key, label in summary_labels.items():
+            if key in summary:
+                lines.append(f"{label}: {summary[key]}")
+
+    # Display the error for a failed scan.
+    if status == "failed":
+        lines.extend([
+            "",
+            "SCAN ERROR",
+            "-" * 40,
+            f"Error: {data.get('error', 'Unknown scan error')}"
+        ])
+
+        return "\n".join(lines) + "\n"
+
+    # ----------------------------------------------
+    # Reconnaissance port details
+    # ----------------------------------------------
+
+    if module == "recon":
+        lines.extend([
+            "",
+            "PORT DETAILS",
+            "-" * 40
+        ])
+
+        ports = data.get("ports")
+
+        if not isinstance(ports, list):
+            lines.append("Port details unavailable.")
+
+        elif not ports:
+            lines.append("No ports were scanned.")
+
+        else:
+            for index, port in enumerate(ports):
+                if not isinstance(port, dict):
+                    lines.append(
+                        f"Port entry {index + 1}: Unavailable"
+                    )
+                    lines.append("")
+                    continue
+
+                lines.append(
+                    f"Port: {port.get('port', 'Unknown')}"
+                )
+
+                lines.append(
+                    f"State: {port.get('state', 'Unknown')}"
+                )
+
+                service = port.get("service")
+
+                if isinstance(service, dict):
+                    if service.get("name") is not None:
+                        lines.append(
+                            f"Service: {service['name']}"
+                        )
+
+                    if service.get("status") is not None:
+                        lines.append(
+                            f"HTTP Status: {service['status']}"
+                        )
+
+                    if service.get("server") is not None:
+                        lines.append(
+                            f"Server: {service['server']}"
+                        )
+
+                if "error" in port:
+                    lines.append(
+                        f"Service Error: {port['error']}"
+                    )
+
+                lines.append("")
+
+    # ----------------------------------------------
+    # Web security findings and validation details
+    # ----------------------------------------------
+
+    else:
+        lines.extend([
+            "",
+            "FINDING DETAILS",
+            "-" * 40
+        ])
+
+        if "port" in data:
+            lines.append(f"Port: {data['port']}")
+
+        if "protocol" in data:
+            lines.append(f"Protocol: {data['protocol']}")
+
+        if "status" in data:
+            lines.append(f"HTTP Status: {data['status']}")
+
+        validation = data.get("validation")
+
+        if isinstance(validation, dict):
+            validated_findings = validation.get(
+                "validated_findings"
+            )
+
+            if "error" in validation:
+                lines.append(
+                    f"Validation Error: {validation['error']}"
+                )
+        else:
+            validated_findings = None
+
+        if not isinstance(validated_findings, list):
+            validated_findings = None
+
+        findings = data.get("findings")
+
+        if not isinstance(findings, list):
+            lines.append("Finding details unavailable.")
+
+        elif not findings:
+            lines.append("No findings recorded.")
+
+        else:
+            for index, finding in enumerate(findings):
+                if not isinstance(finding, dict):
+                    lines.append(
+                        f"Finding entry {index + 1}: Unavailable"
+                    )
+                    continue
+
+                lines.append("")
+
+                lines.append(
+                    f"Header: {finding.get('header', 'Unknown')}"
+                )
+
+                finding_status = finding.get(
+                    "status", "Unknown"
+                )
+
+                lines.append(
+                    f"Finding: {str(finding_status).capitalize()}"
+                )
+
+                observed_value = finding.get(
+                    "observed_value"
+                )
+
+                if observed_value is not None:
+                    lines.append(
+                        f"Observed Value: {observed_value}"
+                    )
+
+                # Validations correspond to findings by index.
+                validation_item = None
+
+                if (
+                    validated_findings is not None
+                    and index < len(validated_findings)
+                    and isinstance(
+                        validated_findings[index], dict
+                    )
+                ):
+                    validation_item = validated_findings[index]
+
+                if validation_item is not None:
+                    validation_status = validation_item.get(
+                        "validation_status"
+                    )
+
+                    if isinstance(validation_status, str):
+                        lines.append(
+                            "Validation: "
+                            + validation_status.capitalize()
+                        )
+                    else:
+                        lines.append("Validation: Unavailable")
+
+                    reason = validation_item.get("reason")
+
+                    if reason is not None:
+                        lines.append(f"Reason: {reason}")
+                    else:
+                        lines.append(
+                            "Validation Reason: Unavailable"
+                        )
+
+                else:
+                    lines.append("Validation: Unavailable")
+
+                    finding_reason = finding.get("reason")
+
+                    if finding_reason is not None:
+                        lines.append(
+                            f"Finding Reason: {finding_reason}"
+                        )
+
+    # Return text without printing or writing a file.
+    return "\n".join(lines).rstrip() + "\n"

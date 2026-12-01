@@ -5,7 +5,8 @@ import pytest
 
 from modules.reporting import (
     build_scan_report,
-    export_report_json
+    export_report_json,
+    format_report_text
 )
 
 
@@ -1130,3 +1131,264 @@ def test_json_export_utf8_and_formatting(
         saved_report = json.load(file)
 
     assert saved_report == sample_export_report
+
+
+# --------------------------------------------------
+# Reporting Task 4 - Human-readable text reports
+# --------------------------------------------------
+
+def test_format_recon_report(sample_export_report):
+    formatted = format_report_text(sample_export_report)
+
+    assert isinstance(formatted, str)
+    assert "PROJECT ZEPHYR REPORT" in formatted
+    assert "Module: Reconnaissance" in formatted
+    assert "Target: 127.0.0.1" in formatted
+    assert "Status: Completed" in formatted
+
+    assert "SCAN SUMMARY" in formatted
+    assert "Total Ports: 2" in formatted
+    assert "Open Ports: 1" in formatted
+    assert "Connection Failed Ports: 1" in formatted
+    assert "Service Errors: 0" in formatted
+
+    assert "PORT DETAILS" in formatted
+    assert "Port: 8000" in formatted
+    assert "State: open" in formatted
+    assert "Service: HTTP" in formatted
+    assert "HTTP Status: 200" in formatted
+    assert "Port: 8001" in formatted
+    assert "State: Connection Failed" in formatted
+
+
+def test_format_recon_service_error():
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": [
+            {
+                "port": 8000,
+                "state": "open",
+                "error": "Service probe failed"
+            }
+        ]
+    }
+
+    report = build_scan_report("recon", scan_result)
+    formatted = format_report_text(report)
+
+    assert "Open Ports: 1" in formatted
+    assert "Service Errors: 1" in formatted
+    assert "Service Error: Service probe failed" in formatted
+
+
+# --------------------------------------------------
+# Web security findings and validation reasons
+# --------------------------------------------------
+
+def test_format_web_report_with_findings():
+    scan_result = {
+        "target": "127.0.0.1",
+        "port": 8000,
+        "protocol": "http",
+        "status": 200,
+        "findings": [
+            {
+                "header": "Content-Security-Policy",
+                "status": "missing",
+                "observed_value": None,
+                "reason": "Header was not provided"
+            },
+            {
+                "header": "X-Content-Type-Options",
+                "status": "review",
+                "observed_value": "invalid",
+                "reason": "Expected nosniff"
+            }
+        ],
+        "validation": {
+            "validated_findings": [
+                {
+                    "header": "Content-Security-Policy",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                },
+                {
+                    "header": "X-Content-Type-Options",
+                    "finding_status": "review",
+                    "validation_status": "inconclusive",
+                    "reason": "Insufficient evidence"
+                }
+            ]
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+    formatted = format_report_text(report)
+
+    assert "Module: Web Security" in formatted
+    assert "Status: Completed" in formatted
+    assert "Total Findings: 2" in formatted
+    assert "Missing Headers: 1" in formatted
+    assert "Review Findings: 1" in formatted
+    assert "Supported: 1" in formatted
+    assert "Inconclusive: 1" in formatted
+
+    assert "FINDING DETAILS" in formatted
+    assert "Header: Content-Security-Policy" in formatted
+    assert "Finding: Missing" in formatted
+    assert "Validation: Supported" in formatted
+    assert "Reason: Missing header confirmed" in formatted
+
+    assert "Header: X-Content-Type-Options" in formatted
+    assert "Finding: Review" in formatted
+    assert "Observed Value: invalid" in formatted
+    assert "Validation: Inconclusive" in formatted
+    assert "Reason: Insufficient evidence" in formatted
+
+
+# --------------------------------------------------
+# Empty findings and failed scans
+# --------------------------------------------------
+
+def test_format_web_report_no_findings():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [],
+        "validation": {
+            "validated_findings": []
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+    formatted = format_report_text(report)
+
+    assert "Total Findings: 0" in formatted
+    assert "No findings recorded." in formatted
+    assert "Summary unavailable." not in formatted
+
+
+def test_format_failed_web_report():
+    scan_result = {
+        "target": "127.0.0.1",
+        "port": 8000,
+        "protocol": "http",
+        "error": "HTTP request failed: Connection refused"
+    }
+
+    report = build_scan_report("web", scan_result)
+    formatted = format_report_text(report)
+
+    assert "Module: Web Security" in formatted
+    assert "Status: Failed" in formatted
+    assert "Summary unavailable." in formatted
+    assert "SCAN ERROR" in formatted
+
+    assert (
+        "Error: HTTP request failed: Connection refused"
+        in formatted
+    )
+
+
+# --------------------------------------------------
+# Unavailable or incomplete summaries
+# --------------------------------------------------
+
+def test_format_recon_unavailable_summary():
+    scan_result = {
+        "target": "127.0.0.1"
+    }
+
+    report = build_scan_report("recon", scan_result)
+    formatted = format_report_text(report)
+
+    assert "Status: Completed" in formatted
+    assert "Summary unavailable." in formatted
+    assert "Port details unavailable." in formatted
+    assert "Total Ports: 0" not in formatted
+
+
+def test_format_nested_validation_error():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [
+            {
+                "header": "Referrer-Policy",
+                "status": "missing",
+                "reason": "Header was not provided"
+            }
+        ],
+        "validation": {
+            "validated_findings": [],
+            "error": "Validation data unavailable"
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+    formatted = format_report_text(report)
+
+    assert "Status: Completed" in formatted
+    assert "Summary unavailable." in formatted
+    assert "Validation Error: Validation data unavailable" in formatted
+    assert "Header: Referrer-Policy" in formatted
+    assert "Validation: Unavailable" in formatted
+    assert "Finding Reason: Header was not provided" in formatted
+
+
+# --------------------------------------------------
+# Input validation
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "invalid_report",
+    [
+        None,
+        [],
+        "invalid report",
+        123,
+        {}
+    ]
+)
+def test_format_invalid_report(invalid_report):
+    with pytest.raises(ValueError):
+        format_report_text(invalid_report)
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    [
+        "schema_version",
+        "module",
+        "target",
+        "scan_status",
+        "summary",
+        "data"
+    ]
+)
+def test_format_missing_required_field(
+    sample_export_report,
+    missing_field
+):
+    report = sample_export_report.copy()
+    del report[missing_field]
+
+    with pytest.raises(ValueError):
+        format_report_text(report)
+
+
+# --------------------------------------------------
+# Formatter returns text without printing
+# --------------------------------------------------
+
+def test_format_report_does_not_print(
+    sample_export_report,
+    capsys
+):
+    formatted = format_report_text(sample_export_report)
+
+    captured = capsys.readouterr()
+
+    assert captured.out == ""
+    assert captured.err == ""
+    assert isinstance(formatted, str)
+    assert formatted.endswith("\n")
