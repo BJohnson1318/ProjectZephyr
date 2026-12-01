@@ -1,0 +1,106 @@
+{
+    "schema_version": "1.0",
+    "module": "web",
+    "target": "127.0.0.1",
+    "scan_status": "completed",
+    "summary": {
+        "total_findings": 5,
+        "missing": 5,
+        "review": 0,
+        "supported": 5,
+        "contradicted": 0,
+        "inconclusive": 0
+    },
+    "data": {
+        "target": "127.0.0.1",
+        "port": 8000,
+        "protocol": "http",
+        "status": 200,
+        "security_headers": {
+            "present": {},
+            "missing": [
+                "Content-Security-Policy",
+                "X-Content-Type-Options",
+                "X-Frame-Options",
+                "Referrer-Policy",
+                "Permissions-Policy"
+            ]
+        },
+        "assessments": {
+            "X-Content-Type-Options": {
+                "status": "missing",
+                "reason": "Header was not provided"
+            },
+            "Referrer-Policy": {
+                "status": "missing",
+                "reason": "Header was not provided"
+            }
+        },
+        "findings": [
+            {
+                "header": "Content-Security-Policy",
+                "status": "missing",
+                "observed_value": null,
+                "reason": "Header was not provided"
+            },
+            {
+                "header": "X-Content-Type-Options",
+                "status": "missing",
+                "observed_value": null,
+                "reason": "Header was not provided"
+            },
+            {
+                "header": "X-Frame-Options",
+                "status": "missing",
+                "observed_value": null,
+                "reason": "Header was not provided"
+            },
+            {
+                "header": "Referrer-Policy",
+                "status": "missing",
+                "observed_value": null,
+                "reason": "Header was not provided"
+            },
+            {
+                "header": "Permissions-Policy",
+                "status": "missing",
+                "observed_value": null,
+                "reason": "Header was not provided"
+            }
+        ],
+        "validation": {
+            "validated_findings": [
+                {
+                    "header": "Content-Security-Policy",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                },
+                {
+                    "header": "X-Content-Type-Options",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                },
+                {
+                    "header": "X-Frame-Options",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                },
+                {
+                    "header": "Referrer-Policy",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                },
+                {
+                    "header": "Permissions-Policy",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                }
+            ]
+        }
+    }
+}
