@@ -29,16 +29,26 @@ def test_build_recon_report():
     assert report["schema_version"] == "1.0"
     assert report["module"] == "recon"
     assert report["target"] == "127.0.0.1"
+
     assert report["scan_status"] == "completed"
     assert report["data"] == scan_result
+
+    assert report["summary"] == {
+        "total_ports": 1,
+        "open_ports": 1,
+        "closed_ports": 0,
+        "failed_connections": 0
+    }
 
     assert set(report) == {
         "schema_version",
         "module",
         "target",
         "scan_status",
+        "summary",
         "data"
     }
+
 
 
 # --------------------------------------------------
@@ -68,7 +78,15 @@ def test_build_web_report():
     assert report["module"] == "web"
     assert report["target"] == "127.0.0.1"
     assert report["scan_status"] == "completed"
-    assert report["data"] == scan_result
+    assert report["summary"] == {
+        "total_findings": 0,
+        "missing": 0,
+        "review": 0,
+        "supported": 0,
+        "contradicted": 0,
+        "inconclusive": 0
+    }
+
 
 
 # --------------------------------------------------
@@ -87,7 +105,7 @@ def test_build_failed_web_report():
 
     assert report["module"] == "web"
     assert report["target"] == "127.0.0.1"
-    assert report["scan_status"] == "failed"
+    assert report["summary"] == {}
     assert report["data"] == scan_result
 
     assert (
@@ -364,3 +382,209 @@ def test_top_level_error_key_marks_scan_failed():
 
     assert report["scan_status"] == "failed"
     assert "error" in report["data"]
+
+# --------------------------------------------------
+# Reporting Task 2 - Reconnaissance summaries
+# --------------------------------------------------
+
+def test_recon_summary_mixed_ports():
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": [
+            {
+                "port": 8000,
+                "state": "open"
+            },
+            {
+                "port": 8001,
+                "state": "Connection Failed"
+            },
+            {
+                "port": 8002,
+                "state": "closed"
+            },
+            {
+                "port": 8003,
+                "state": "open",
+                "error": "Service probe failed"
+            }
+        ]
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["summary"] == {
+        "total_ports": 4,
+        "open_ports": 2,
+        "closed_ports": 1,
+        "failed_connections": 1
+    }
+
+    assert report["scan_status"] == "completed"
+    assert report["data"] == scan_result
+
+
+def test_recon_summary_empty_ports():
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": []
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["summary"] == {
+        "total_ports": 0,
+        "open_ports": 0,
+        "closed_ports": 0,
+        "failed_connections": 0
+    }
+
+
+# --------------------------------------------------
+# Reporting Task 2 - Web security summaries
+# --------------------------------------------------
+
+def test_web_summary_mixed_findings_and_validations():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [
+            {
+                "header": "Content-Security-Policy",
+                "status": "missing"
+            },
+            {
+                "header": "X-Frame-Options",
+                "status": "missing"
+            },
+            {
+                "header": "X-Content-Type-Options",
+                "status": "review"
+            }
+        ],
+        "validation": {
+            "validated_findings": [
+                {
+                    "validation_status": "supported"
+                },
+                {
+                    "validation_status": "contradicted"
+                },
+                {
+                    "validation_status": "inconclusive"
+                }
+            ]
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["summary"] == {
+        "total_findings": 3,
+        "missing": 2,
+        "review": 1,
+        "supported": 1,
+        "contradicted": 1,
+        "inconclusive": 1
+    }
+
+    assert report["scan_status"] == "completed"
+    assert report["data"] == scan_result
+
+
+def test_web_summary_empty_findings():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [],
+        "validation": {
+            "validated_findings": []
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["summary"] == {
+        "total_findings": 0,
+        "missing": 0,
+        "review": 0,
+        "supported": 0,
+        "contradicted": 0,
+        "inconclusive": 0
+    }
+
+
+# --------------------------------------------------
+# Reporting Task 2 - Failed scans
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "module",
+    ["web", "recon"]
+)
+def test_failed_scan_summary_unavailable(module):
+    scan_result = {
+        "target": "127.0.0.1",
+        "error": "Connection refused"
+    }
+
+    report = build_scan_report(module, scan_result)
+
+    assert report["scan_status"] == "failed"
+    assert report["summary"] == {}
+    assert report["data"] == scan_result
+
+
+# --------------------------------------------------
+# Reporting Task 2 - Nested validation errors
+# --------------------------------------------------
+
+def test_nested_validation_error_preserved_in_summary():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": [
+            {
+                "header": "Referrer-Policy",
+                "status": "missing"
+            }
+        ],
+        "validation": {
+            "validated_findings": [],
+            "error": "Findings data is unavailable"
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    # A nested validation error does not fail the scan.
+    assert report["scan_status"] == "completed"
+
+    # The original finding is still counted.
+    assert report["summary"]["total_findings"] == 1
+    assert report["summary"]["missing"] == 1
+
+    # The validation error is preserved in the raw data.
+    assert (
+        report["data"]["validation"]["error"]
+        == "Findings data is unavailable"
+    )
+
+
+# --------------------------------------------------
+# Reporting Task 2 - Invalid nested collections
+# --------------------------------------------------
+
+def test_web_summary_malformed_collections_safe():
+    scan_result = {
+        "target": "127.0.0.1",
+        "findings": None,
+        "validation": {
+            "validated_findings": None
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    assert report["summary"]["total_findings"] == 0
+    assert report["summary"]["supported"] == 0
+
+    # Preserve the original data, even if it is malformed.
+    assert report["data"] == scan_result
