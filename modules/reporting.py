@@ -1,6 +1,6 @@
-
+import json
 from copy import deepcopy
-
+from pathlib import Path
 
 # --------------------------------------------------
 # Reconnaissance scan summary
@@ -203,3 +203,71 @@ def build_scan_report(module, scan_result):
     }
 
     return report
+
+# --------------------------------------------------
+# Export standardized report to JSON
+# --------------------------------------------------
+
+def export_report_json(report, output_path):
+    # Verify that the report is a dictionary.
+    if not isinstance(report, dict):
+        raise ValueError("Report must be a dictionary")
+
+    # Verify that all required report fields exist.
+    required_fields = {
+        "schema_version",
+        "module",
+        "target",
+        "scan_status",
+        "summary",
+        "data"
+    }
+
+    missing_fields = required_fields - report.keys()
+
+    if missing_fields:
+        raise ValueError(
+            "Report is missing required fields: "
+            + ", ".join(sorted(missing_fields))
+        )
+
+    # Verify that the output path is valid and nonempty.
+    if (
+        not isinstance(output_path, (str, Path))
+        or not str(output_path).strip()
+    ):
+        raise ValueError(
+            "Output path must be a nonempty string or Path"
+        )
+
+    destination = Path(output_path)
+
+    # Reject directory-only paths.
+    if not destination.name:
+        raise ValueError(
+            "Output path must specify a file"
+        )
+
+    # Serialize before creating directories or files.
+    # This prevents serialization errors from leaving
+    # empty or incomplete output files.
+    json_text = json.dumps(
+        report,
+        indent=4,
+        ensure_ascii=False,
+        allow_nan=False
+    )
+
+    # Create missing parent directories.
+    destination.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    # Exclusive creation prevents overwriting files.
+    with destination.open("x", encoding="utf-8") as file:
+        file.write(json_text)
+        file.write("\n")
+
+    # Return the path to the saved report.
+    return destination

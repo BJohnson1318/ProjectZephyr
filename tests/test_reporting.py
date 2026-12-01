@@ -1,7 +1,12 @@
+import json
+from pathlib import Path
 
 import pytest
 
-from modules.reporting import build_scan_report
+from modules.reporting import (
+    build_scan_report,
+    export_report_json
+)
 
 
 # --------------------------------------------------
@@ -795,3 +800,333 @@ def test_malformed_validation_item_summary_unavailable(
 
     assert report["summary"] is None
     assert report["data"] == scan_result
+
+# --------------------------------------------------
+# Reporting Task 3 - JSON Export Tests
+# --------------------------------------------------
+
+@pytest.fixture
+def sample_export_report():
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": [
+            {
+                "port": 8000,
+                "state": "open",
+                "service": {
+                    "name": "HTTP",
+                    "status": 200
+                }
+            },
+            {
+                "port": 8001,
+                "state": "Connection Failed",
+                "service": None
+            }
+        ]
+    }
+
+    return build_scan_report("recon", scan_result)
+
+
+# --------------------------------------------------
+# Successful JSON file creation and reading
+# --------------------------------------------------
+
+def test_json_export(tmp_path, sample_export_report):
+    output_path = tmp_path / "report.json"
+
+    saved_path = export_report_json(
+        sample_export_report,
+        output_path
+    )
+
+    assert saved_path == output_path
+    assert output_path.is_file()
+
+    with output_path.open("r", encoding="utf-8") as file:
+        saved_report = json.load(file)
+
+    assert saved_report == sample_export_report
+
+
+# --------------------------------------------------
+# Preserve summary and nested web evidence
+# --------------------------------------------------
+
+def test_json_export_preserves_web_summary(tmp_path):
+    scan_result = {
+        "target": "127.0.0.1",
+        "port": 8000,
+        "protocol": "http",
+        "findings": [
+            {
+                "header": "Content-Security-Policy",
+                "status": "missing",
+                "observed_value": None,
+                "reason": "Header was not provided"
+            }
+        ],
+        "validation": {
+            "validated_findings": [
+                {
+                    "header": "Content-Security-Policy",
+                    "finding_status": "missing",
+                    "validation_status": "supported",
+                    "reason": "Missing header confirmed"
+                }
+            ]
+        }
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    output_path = tmp_path / "web_report.json"
+    export_report_json(report, output_path)
+
+    with output_path.open("r", encoding="utf-8") as file:
+        saved_report = json.load(file)
+
+    assert saved_report["summary"] == {
+        "total_findings": 1,
+        "missing": 1,
+        "review": 0,
+        "supported": 1,
+        "contradicted": 0,
+        "inconclusive": 0
+    }
+
+    assert saved_report["data"] == scan_result
+    assert saved_report == report
+
+
+# --------------------------------------------------
+# Missing parent directory creation
+# --------------------------------------------------
+
+def test_json_export_creates_parent_directories(
+    tmp_path,
+    sample_export_report
+):
+    output_path = (
+        tmp_path
+        / "nested"
+        / "reports"
+        / "zephyr_recon.json"
+    )
+
+    assert not output_path.parent.exists()
+
+    saved_path = export_report_json(
+        sample_export_report,
+        str(output_path)
+    )
+
+    assert saved_path == output_path
+    assert isinstance(saved_path, Path)
+    assert output_path.parent.is_dir()
+    assert output_path.is_file()
+
+
+# --------------------------------------------------
+# Existing files must not be overwritten
+# --------------------------------------------------
+
+def test_json_export_refuses_overwrite(
+    tmp_path,
+    sample_export_report
+):
+    output_path = tmp_path / "existing.json"
+
+    original_content = "Original file content"
+    output_path.write_text(
+        original_content,
+        encoding="utf-8"
+    )
+
+    with pytest.raises(FileExistsError):
+        export_report_json(
+            sample_export_report,
+            output_path
+        )
+
+    assert (
+        output_path.read_text(encoding="utf-8")
+        == original_content
+    )
+
+
+# --------------------------------------------------
+# Invalid output paths
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "invalid_path",
+    [
+        None,
+        "",
+        "   ",
+        123,
+        [],
+        {},
+        Path(".")
+    ]
+)
+def test_json_export_invalid_path(
+    tmp_path,
+    sample_export_report,
+    invalid_path
+):
+    with pytest.raises(ValueError):
+        export_report_json(
+            sample_export_report,
+            invalid_path
+        )
+
+
+# --------------------------------------------------
+# Invalid report types
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "invalid_report",
+    [
+        None,
+        [],
+        "not a report",
+        123
+    ]
+)
+def test_json_export_invalid_report(
+    tmp_path,
+    invalid_report
+):
+    output_path = tmp_path / "invalid.json"
+
+    with pytest.raises(ValueError):
+        export_report_json(
+            invalid_report,
+            output_path
+        )
+
+    assert not output_path.exists()
+
+
+# --------------------------------------------------
+# Reports missing required fields
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "missing_field",
+    [
+        "schema_version",
+        "module",
+        "target",
+        "scan_status",
+        "summary",
+        "data"
+    ]
+)
+def test_json_export_missing_required_field(
+    tmp_path,
+    sample_export_report,
+    missing_field
+):
+    invalid_report = sample_export_report.copy()
+
+    invalid_report.pop(missing_field)
+
+    output_path = tmp_path / "incomplete.json"
+
+    with pytest.raises(ValueError):
+        export_report_json(
+            invalid_report,
+            output_path
+        )
+
+    assert not output_path.exists()
+
+
+# --------------------------------------------------
+# Unserializable data must not create a file
+# --------------------------------------------------
+
+def test_json_export_unserializable_data(
+    tmp_path,
+    sample_export_report
+):
+    sample_export_report["data"]["invalid"] = {
+        8000,
+        8001
+    }
+
+    output_path = (
+        tmp_path
+        / "new_directory"
+        / "invalid.json"
+    )
+
+    with pytest.raises(TypeError):
+        export_report_json(
+            sample_export_report,
+            output_path
+        )
+
+    assert not output_path.exists()
+    assert not output_path.parent.exists()
+
+
+# --------------------------------------------------
+# Failed scan summary must export as JSON null
+# --------------------------------------------------
+
+def test_json_export_failed_scan(tmp_path):
+    scan_result = {
+        "target": "127.0.0.1",
+        "port": 8000,
+        "protocol": "http",
+        "error": "HTTP request failed: Connection refused"
+    }
+
+    report = build_scan_report("web", scan_result)
+
+    output_path = tmp_path / "failed_web.json"
+
+    export_report_json(report, output_path)
+
+    with output_path.open("r", encoding="utf-8") as file:
+        saved_report = json.load(file)
+
+    assert saved_report["scan_status"] == "failed"
+    assert saved_report["summary"] is None
+    assert saved_report["data"]["error"] == scan_result["error"]
+
+
+# --------------------------------------------------
+# UTF-8 and readable indentation
+# --------------------------------------------------
+
+def test_json_export_utf8_and_formatting(
+    tmp_path,
+    sample_export_report
+):
+    sample_export_report["data"]["note"] = (
+        "Café security report"
+    )
+
+    output_path = tmp_path / "unicode.json"
+
+    export_report_json(
+        sample_export_report,
+        output_path
+    )
+
+    text = output_path.read_text(encoding="utf-8")
+
+    assert "Café security report" in text
+    assert '\n    "schema_version"' in text
+
+    with output_path.open("r", encoding="utf-8") as file:
+        saved_report = json.load(file)
+
+    assert saved_report == sample_export_report
