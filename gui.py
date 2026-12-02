@@ -19,7 +19,9 @@ from modules.reporting import (
 # Scan execution logic
 # --------------------------------------------------
 
-def execute_scan(module, target, ports, use_https=False):
+def execute_scan(
+    module, target, ports, use_https=False, *, include_status=False
+):
     """Validate inputs, run a scan, and return its formatted report.
 
     This function is independent of tkinter widgets for easy unit testing.
@@ -63,8 +65,88 @@ def execute_scan(module, target, ports, use_https=False):
         scan_result
     )
 
-    # Return readable text for the GUI.
-    return format_report_text(report)
+    # Format the existing standardized report.
+    formatted = format_report_text(report)
+
+    # The GUI can also request the true scan status.
+    # Existing callers still receive only a string.
+    if include_status:
+        return formatted, report["scan_status"]
+
+    return formatted
+
+
+
+# --------------------------------------------------
+# Report presentation helpers
+# --------------------------------------------------
+
+def report_line_tag(line):
+    """Choose a display style without changing report contents."""
+
+    value = line.strip()
+
+    if value == "PROJECT ZEPHYR REPORT":
+        return "report_title"
+
+    if value in {
+        "SCAN SUMMARY",
+        "PORT DETAILS",
+        "FINDING DETAILS"
+    }:
+        return "section_heading"
+
+    if value == "SCAN ERROR":
+        return "error"
+
+    if value.startswith((
+        "Scan error:",
+        "Error:",
+        "Validation Error:",
+        "Service Error:",
+        "Status: Failed"
+    )):
+        return "error"
+
+    if value == "Validation: Supported":
+        return "supported"
+
+    if value == "Validation: Contradicted":
+        return "contradicted"
+
+    if value == "Validation: Inconclusive":
+        return "inconclusive"
+
+    if value == "Validation: Unavailable":
+        return "unavailable"
+
+    if value == "State: open":
+        return "supported"
+
+    if value == "State: Connection Failed":
+        return "warning"
+
+    if value in {"Finding: Missing", "Finding: Review"}:
+        return "warning"
+
+    if value.startswith((
+        "Total Ports:",
+        "Open Ports:",
+        "Connection Failed Ports:",
+        "Service Errors:",
+        "Total Findings:",
+        "Missing Headers:",
+        "Review Findings:",
+        "Supported:",
+        "Contradicted:",
+        "Inconclusive:"
+    )):
+        return "summary"
+
+    if value == "Summary unavailable.":
+        return "unavailable"
+
+    return None
 
 
 # --------------------------------------------------
@@ -85,6 +167,7 @@ class ZephyrGUI:
         self.target_var = tk.StringVar(value="127.0.0.1")
         self.ports_var = tk.StringVar(value="8000")
         self.https_var = tk.BooleanVar(value=False)
+        self.status_var = tk.StringVar(value="Ready")
 
         # Thread communication
         self.result_queue = queue.Queue()
@@ -272,16 +355,34 @@ class ZephyrGUI:
         # Results display
         # ------------------------------------------
 
+        
+        # ------------------------------------------
+        # Results heading and scan-status indicator
+        # ------------------------------------------
+
         ttk.Label(
             main_frame,
             text="Scan Results"
         ).grid(
             row=8,
             column=0,
-            columnspan=2,
             sticky="w",
             pady=(0, 8)
         )
+
+        self.status_label = ttk.Label(
+            main_frame,
+            textvariable=self.status_var,
+            font=("Segoe UI", 10, "bold")
+        )
+
+        self.status_label.grid(
+            row=8,
+            column=1,
+            sticky="e",
+            pady=(0, 8)
+        )
+
 
         results_frame = ttk.Frame(main_frame)
 
@@ -325,6 +426,59 @@ class ZephyrGUI:
             yscrollcommand=scrollbar.set
         )
 
+        # ------------------------------------------
+        # Results text styles
+        # ------------------------------------------
+
+        self.results_text.tag_configure(
+            "report_title",
+            font=("Consolas", 12, "bold"),
+            foreground="#2563EB"
+        )
+
+        self.results_text.tag_configure(
+            "section_heading",
+            font=("Consolas", 11, "bold"),
+            foreground="#2563EB",
+            spacing1=8
+        )
+
+        self.results_text.tag_configure(
+            "summary",
+            font=("Consolas", 10, "bold")
+        )
+
+        self.results_text.tag_configure(
+            "supported",
+            foreground="#15803D"
+        )
+
+        self.results_text.tag_configure(
+            "contradicted",
+            foreground="#B91C1C"
+        )
+
+        self.results_text.tag_configure(
+            "inconclusive",
+            foreground="#A16207"
+        )
+
+        self.results_text.tag_configure(
+            "warning",
+            foreground="#A16207"
+        )
+
+        self.results_text.tag_configure(
+            "error",
+            foreground="#B91C1C",
+            font=("Consolas", 10, "bold")
+        )
+
+        self.results_text.tag_configure(
+            "unavailable",
+            foreground="#64748B"
+        )
+
         # Initial results message
         self.display_result(
             "Scan results will appear here..."
@@ -356,25 +510,26 @@ class ZephyrGUI:
     # ----------------------------------------------
 
     def display_result(self, text):
-        """Update results on the tkinter main thread."""
+        """Show the complete report with line-based styling."""
 
-        self.results_text.configure(
-            state="normal"
-        )
+        self.results_text.configure(state="normal")
 
-        self.results_text.delete(
-            "1.0",
-            tk.END
-        )
+        self.results_text.delete("1.0", tk.END)
 
-        self.results_text.insert(
-            "1.0",
-            text
-        )
+        # Preserve all original lines and line endings.
+        for line in text.splitlines(keepends=True):
+            tag = report_line_tag(line)
 
-        self.results_text.configure(
-            state="disabled"
-        )
+            if tag is None:
+                self.results_text.insert(tk.END, line)
+            else:
+                self.results_text.insert(tk.END, line, tag)
+
+        # Show the beginning of each newly displayed report.
+        self.results_text.see("1.0")
+
+        self.results_text.configure(state="disabled")
+
 
     # ----------------------------------------------
     # Start a background scan
@@ -397,9 +552,11 @@ class ZephyrGUI:
             if module == "web"
             else False
         )
-
+        
         # Update interface before starting the scan.
         self.scanning = True
+
+        self.status_var.set("Scanning...")
 
         self.scan_button.configure(
             state="disabled"
@@ -433,23 +590,29 @@ class ZephyrGUI:
         ports,
         use_https
     ):
-        """Run scanning logic without accessing tkinter widgets."""
+        """Execute scanning away from the tkinter main thread."""
 
         try:
-            formatted = execute_scan(
+            formatted, report_status = execute_scan(
                 module,
                 target,
                 ports,
-                use_https
+                use_https,
+                include_status=True
             )
 
-            # Send results to the GUI thread.
+            # A generated failure report is not a
+            # successful HTTP request.
+            if report_status == "failed":
+                result_type = "request_failed"
+            else:
+                result_type = "success"
+
             self.result_queue.put(
-                ("success", formatted)
+                (result_type, formatted)
             )
 
         except Exception as error:
-            # Send error details to the GUI thread.
             self.result_queue.put(
                 ("error", f"Scan error: {error}")
             )
@@ -459,13 +622,12 @@ class ZephyrGUI:
     # ----------------------------------------------
 
     def check_scan_queue(self):
-        """Poll the results queue from the tkinter main thread."""
+        """Update the GUI from the main thread."""
 
         try:
             status, message = self.result_queue.get_nowait()
 
         except queue.Empty:
-            # The scan is still running.
             if self.scanning:
                 self.root.after(
                     100,
@@ -474,10 +636,22 @@ class ZephyrGUI:
 
             return
 
-        # Display results or an error.
+        # Show the complete formatted report or error.
         self.display_result(message)
 
-        # Allow the user to start another scan.
+        # Set a status that reflects the actual outcome.
+        if status == "success":
+            self.status_var.set("Scan finished")
+
+        elif status == "request_failed":
+            self.status_var.set(
+                "Scan finished — request failed"
+            )
+
+        else:
+            self.status_var.set("Scan error")
+
+        # Permit another scan after this one finishes.
         self.scanning = False
 
         self.scan_button.configure(
