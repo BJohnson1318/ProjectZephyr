@@ -787,3 +787,119 @@ def test_gui_text_export_error_creates_no_file(
 
     assert not output_path.exists()
     assert not output_path.parent.exists()
+
+
+# --------------------------------------------------
+# Phase 6 Task 6 - Start Scan button behavior
+# --------------------------------------------------
+
+@pytest.fixture
+def start_scan_app():
+    """Create the GUI object with mock controls, without tk.Tk()."""
+
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+
+    app.scanning = False
+    app.completed_report = {"previous": "report"}
+
+    app.module_var = Mock()
+    app.module_var.get.return_value = "web"
+
+    app.target_var = Mock()
+    app.target_var.get.return_value = "127.0.0.1"
+
+    app.ports_var = Mock()
+    app.ports_var.get.return_value = "8000"
+
+    app.https_var = Mock()
+    app.https_var.get.return_value = True
+
+    app.status_var = Mock()
+    app.scan_button = Mock()
+    app.export_button = Mock()
+    app.display_result = Mock()
+    app.root = Mock()
+
+    return app
+
+
+def test_start_scan_clears_report_and_starts_one_worker(
+    monkeypatch,
+    start_scan_app
+):
+    """Starting a scan resets export state and schedules one worker."""
+
+    app = start_scan_app
+    worker = Mock()
+    thread_factory = Mock(return_value=worker)
+
+    monkeypatch.setattr(
+        gui.threading,
+        "Thread",
+        thread_factory
+    )
+
+    app.start_scan()
+
+    assert app.completed_report is None
+    assert app.scanning is True
+
+    app.export_button.configure.assert_called_once_with(
+        state="disabled"
+    )
+    app.scan_button.configure.assert_called_once_with(
+        state="disabled"
+    )
+    app.status_var.set.assert_called_once_with("Scanning...")
+    app.display_result.assert_called_once_with("Scanning...")
+
+    thread_factory.assert_called_once_with(
+        target=app.run_scan_worker,
+        args=("web", "127.0.0.1", "8000", True),
+        daemon=True
+    )
+    worker.start.assert_called_once_with()
+    app.root.after.assert_called_once_with(
+        100,
+        app.check_scan_queue
+    )
+
+
+def test_start_scan_ignores_second_click_while_scanning(
+    monkeypatch,
+    start_scan_app
+):
+    """A second click cannot start a second worker or reset state."""
+
+    app = start_scan_app
+    worker = Mock()
+    thread_factory = Mock(return_value=worker)
+
+    monkeypatch.setattr(
+        gui.threading,
+        "Thread",
+        thread_factory
+    )
+
+    app.start_scan()
+    app.start_scan()
+
+    assert app.scanning is True
+    assert app.completed_report is None
+
+    thread_factory.assert_called_once()
+    worker.start.assert_called_once()
+
+    # The second click must not repeat any GUI updates.
+    app.status_var.set.assert_called_once_with("Scanning...")
+    app.export_button.configure.assert_called_once_with(
+        state="disabled"
+    )
+    app.scan_button.configure.assert_called_once_with(
+        state="disabled"
+    )
+    app.display_result.assert_called_once_with("Scanning...")
+    app.root.after.assert_called_once_with(
+        100,
+        app.check_scan_queue
+    )
