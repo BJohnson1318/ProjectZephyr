@@ -3,7 +3,8 @@
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk
+from pathlib import Path
+from tkinter import ttk, filedialog, messagebox
 
 from modules.target import validate_target
 from modules.ports import parse_port_spec
@@ -11,6 +12,7 @@ from modules.recon import run_recon
 from modules.web_security import check_web_security
 from modules.reporting import (
     build_scan_report,
+    export_report_json,
     format_report_text
 )
 
@@ -20,7 +22,13 @@ from modules.reporting import (
 # --------------------------------------------------
 
 def execute_scan(
-    module, target, ports, use_https=False, *, include_status=False
+    module,
+    target,
+    ports,
+    use_https=False,
+    *,
+    include_status=False,
+    include_report=False
 ):
     """Validate inputs, run a scan, and return its formatted report.
 
@@ -68,14 +76,65 @@ def execute_scan(
     # Format the existing standardized report.
     formatted = format_report_text(report)
 
-    # The GUI can also request the true scan status.
-    # Existing callers still receive only a string.
+    # Return the complete report when the GUI needs
+    # to preserve it for exporting.
+    if include_report:
+        return formatted, report["scan_status"], report
+
+    # Preserve compatibility with existing tests.
     if include_status:
         return formatted, report["scan_status"]
 
     return formatted
 
 
+# --------------------------------------------------
+# Save a completed GUI report
+# --------------------------------------------------
+
+def save_gui_report(report, report_format, output_path):
+    """Save an existing report without running another scan."""
+
+    if not isinstance(report, dict):
+        raise ValueError("No valid report is available")
+
+    if report_format not in ("json", "text"):
+        raise ValueError("Unsupported report format")
+
+    if (
+        not isinstance(output_path, (str, Path))
+        or not str(output_path).strip()
+    ):
+        raise ValueError("Invalid output path")
+
+    destination = Path(output_path)
+
+    if not destination.name:
+        raise ValueError("Output path must specify a file")
+
+    # Reuse the existing JSON exporter.
+    if report_format == "json":
+        return export_report_json(
+            report,
+            destination
+        )
+
+    # Format text before creating the file.
+    text_content = format_report_text(report)
+
+    destination.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    # Exclusive creation prevents overwriting.
+    with destination.open(
+        "x",
+        encoding="utf-8"
+    ) as file:
+        file.write(text_content)
+
+    return destination
 
 # --------------------------------------------------
 # Report presentation helpers
@@ -168,6 +227,8 @@ class ZephyrGUI:
         self.ports_var = tk.StringVar(value="8000")
         self.https_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Ready")
+        self.export_format_var = tk.StringVar(value="json")
+        self.completed_report = None
 
         # Thread communication
         self.result_queue = queue.Queue()
@@ -479,6 +540,60 @@ class ZephyrGUI:
             foreground="#64748B"
         )
 
+        # ------------------------------------------
+        # Report export controls
+        # ------------------------------------------
+
+        export_frame = ttk.Frame(main_frame)
+
+        export_frame.grid(
+            row=10,
+            column=0,
+            columnspan=2,
+            sticky="ew",
+            pady=(12, 0)
+        )
+
+        export_frame.columnconfigure(1, weight=1)
+
+        ttk.Label(
+            export_frame,
+            text="Report Format"
+        ).grid(
+            row=0,
+            column=0,
+            sticky="w",
+            padx=(0, 12)
+        )
+
+        self.export_format_combo = ttk.Combobox(
+            export_frame,
+            textvariable=self.export_format_var,
+            values=("json", "text"),
+            state="readonly",
+            width=12
+        )
+
+        self.export_format_combo.grid(
+            row=0,
+            column=1,
+            sticky="w"
+        )
+
+        self.export_button = ttk.Button(
+            export_frame,
+            text="Export Report",
+            command=self.export_report,
+            state="disabled"
+        )
+
+        self.export_button.grid(
+            row=0,
+            column=2,
+            sticky="e",
+            padx=(12, 0)
+        )
+
         # Initial results message
         self.display_result(
             "Scan results will appear here..."
@@ -553,6 +668,11 @@ class ZephyrGUI:
             else False
         )
         
+        # Discard the previous report before a new scan.
+        self.completed_report = None
+
+        self.export_button.configure(state="disabled")
+
         # Update interface before starting the scan.
         self.scanning = True
 
@@ -590,27 +710,40 @@ class ZephyrGUI:
         ports,
         use_https
     ):
-        """Execute scanning away from the tkinter main thread."""
+        """Scan in the worker thread and queue the result."""
 
         try:
-            formatted, report_status = execute_scan(
+            result = execute_scan(
                 module,
                 target,
                 ports,
                 use_https,
-                include_status=True
+                include_status=True,
+                include_report=True
             )
 
-            # A generated failure report is not a
-            # successful HTTP request.
+            # Keep compatibility with older worker mocks
+            # that return only text and status.
+            if len(result) == 3:
+                formatted, report_status, report = result
+            else:
+                formatted, report_status = result
+                report = None
+
             if report_status == "failed":
                 result_type = "request_failed"
             else:
                 result_type = "success"
 
-            self.result_queue.put(
-                (result_type, formatted)
-            )
+            # Transfer the completed report to the GUI.
+            if report is not None:
+                self.result_queue.put(
+                    (result_type, formatted, report)
+                )
+            else:
+                self.result_queue.put(
+                    (result_type, formatted)
+                )
 
         except Exception as error:
             self.result_queue.put(
@@ -622,10 +755,10 @@ class ZephyrGUI:
     # ----------------------------------------------
 
     def check_scan_queue(self):
-        """Update the GUI from the main thread."""
+        """Receive scan results on the main GUI thread."""
 
         try:
-            status, message = self.result_queue.get_nowait()
+            item = self.result_queue.get_nowait()
 
         except queue.Empty:
             if self.scanning:
@@ -633,13 +766,20 @@ class ZephyrGUI:
                     100,
                     self.check_scan_queue
                 )
-
             return
 
-        # Show the complete formatted report or error.
+        # Accept the existing two-item queue messages
+        # as well as messages containing a report.
+        status, message = item[:2]
+
+        report = (
+            item[2]
+            if len(item) == 3
+            else None
+        )
+
         self.display_result(message)
 
-        # Set a status that reflects the actual outcome.
         if status == "success":
             self.status_var.set("Scan finished")
 
@@ -651,13 +791,112 @@ class ZephyrGUI:
         else:
             self.status_var.set("Scan error")
 
-        # Permit another scan after this one finishes.
+        # Store completed reports on the GUI thread.
+        # Failed HTTP requests still have valid reports.
+        if status in ("success", "request_failed"):
+            self.completed_report = report
+        else:
+            self.completed_report = None
+
         self.scanning = False
 
         self.scan_button.configure(
             state="normal"
         )
 
+        # The older unit tests construct the GUI without
+        # its widgets, so check whether this control exists.
+        if hasattr(self, "export_button"):
+            export_state = (
+                "normal"
+                if self.completed_report is not None
+                else "disabled"
+            )
+
+            self.export_button.configure(
+                state=export_state
+            )
+
+
+    # ----------------------------------------------
+    # Export the most recently completed scan
+    # ----------------------------------------------
+
+    def export_report(self):
+        """Export the saved report without scanning again."""
+
+        # Do not export when a scan is running or when
+        # no completed report is available.
+        if self.scanning or self.completed_report is None:
+            return
+
+        report_format = self.export_format_var.get()
+
+        if report_format == "json":
+            extension = ".json"
+            file_label = "JSON Report"
+
+        elif report_format == "text":
+            extension = ".txt"
+            file_label = "Text Report"
+
+        else:
+            messagebox.showerror(
+                "Export Error",
+                "Unsupported report format",
+                parent=self.root
+            )
+            return
+
+        # Ask the user where the report should be saved.
+        output_path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Save Project Zephyr Report",
+            defaultextension=extension,
+            initialfile=(
+                f"zephyr_{self.completed_report['module']}"
+                f"{extension}"
+            ),
+            filetypes=[
+                (file_label, f"*{extension}"),
+                ("All Files", "*.*")
+            ]
+        )
+
+        # Cancelling the dialog is not an error.
+        if not output_path:
+            return
+
+        try:
+            saved_path = save_gui_report(
+                self.completed_report,
+                report_format,
+                output_path
+            )
+
+        except FileExistsError:
+            messagebox.showerror(
+                "Report Already Exists",
+                "The selected file already exists.\n"
+                "Choose a different filename to protect "
+                "the existing report.",
+                parent=self.root
+            )
+            return
+
+        except (ValueError, TypeError, OSError) as error:
+            messagebox.showerror(
+                "Export Failed",
+                f"Unable to save report:\n{error}",
+                parent=self.root
+            )
+            return
+
+        messagebox.showinfo(
+            "Report Saved",
+            f"Report saved successfully:\n{saved_path}",
+            parent=self.root
+        )
 
 # --------------------------------------------------
 # Application entry point

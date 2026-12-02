@@ -1,11 +1,13 @@
 """GUI scan integration tests without opening a desktop window."""
 
+import json
 import queue
 from unittest.mock import Mock
 
 import pytest
 
 import gui
+from modules.reporting import build_scan_report
 
 
 # --------------------------------------------------
@@ -379,3 +381,409 @@ def test_gui_validation_error_priority(monkeypatch):
     assert "Validation: Supported" not in formatted
     assert "Validation: Unavailable" in formatted
     assert "Header: Content-Security-Policy" in formatted
+
+
+# --------------------------------------------------
+# Phase 6 Task 5 - GUI Report Export Tests
+# --------------------------------------------------
+
+@pytest.fixture
+def sample_gui_report():
+    return build_scan_report(
+        "recon",
+        {
+            "target": "127.0.0.1",
+            "ports": [
+                {
+                    "port": 8000,
+                    "state": "open",
+                    "service": None
+                }
+            ]
+        }
+    )
+
+
+# --------------------------------------------------
+# Report preservation without an additional scan
+# --------------------------------------------------
+
+def test_execute_scan_preserves_report(monkeypatch):
+    calls = []
+
+    def fake_recon(target, ports):
+        calls.append((str(target), ports))
+
+        return {
+            "target": str(target),
+            "ports": [
+                {
+                    "port": 8000,
+                    "state": "open",
+                    "service": None
+                }
+            ]
+        }
+
+    monkeypatch.setattr(gui, "run_recon", fake_recon)
+
+    formatted, status, report = gui.execute_scan(
+        "recon",
+        "127.0.0.1",
+        "8000",
+        include_report=True
+    )
+
+    assert len(calls) == 1
+    assert status == "completed"
+    assert report["module"] == "recon"
+    assert report["summary"]["open_ports"] == 1
+    assert "PORT DETAILS" in formatted
+
+
+# --------------------------------------------------
+# JSON and text file creation
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "report_format, filename",
+    [
+        ("json", "recon.json"),
+        ("text", "recon.txt")
+    ]
+)
+def test_save_gui_report(
+    tmp_path,
+    sample_gui_report,
+    report_format,
+    filename
+):
+    output_path = tmp_path / "reports" / filename
+
+    saved_path = gui.save_gui_report(
+        sample_gui_report,
+        report_format,
+        output_path
+    )
+
+    assert saved_path == output_path
+    assert output_path.is_file()
+
+    if report_format == "json":
+        with output_path.open("r", encoding="utf-8") as file:
+            saved_report = json.load(file)
+
+        assert saved_report == sample_gui_report
+
+    else:
+        content = output_path.read_text(encoding="utf-8")
+
+        assert "PROJECT ZEPHYR REPORT" in content
+        assert "Module: Reconnaissance" in content
+        assert "Port: 8000" in content
+
+
+# --------------------------------------------------
+# Existing files must remain unchanged
+# --------------------------------------------------
+
+@pytest.mark.parametrize("report_format", ["json", "text"])
+def test_gui_export_refuses_overwrite(
+    tmp_path,
+    sample_gui_report,
+    report_format
+):
+    output_path = tmp_path / "existing_report"
+    output_path.write_text(
+        "Original evidence",
+        encoding="utf-8"
+    )
+
+    with pytest.raises(FileExistsError):
+        gui.save_gui_report(
+            sample_gui_report,
+            report_format,
+            output_path
+        )
+
+    assert (
+        output_path.read_text(encoding="utf-8")
+        == "Original evidence"
+    )
+
+
+# --------------------------------------------------
+# Failed HTTP request reports can be exported
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "report_format, filename",
+    [
+        ("json", "failed.json"),
+        ("text", "failed.txt")
+    ]
+)
+def test_gui_failed_request_export(
+    tmp_path,
+    report_format,
+    filename
+):
+    report = build_scan_report(
+        "web",
+        {
+            "target": "127.0.0.1",
+            "port": 8000,
+            "protocol": "http",
+            "error": "HTTP request failed: Connection refused"
+        }
+    )
+
+    output_path = tmp_path / filename
+
+    gui.save_gui_report(
+        report,
+        report_format,
+        output_path
+    )
+
+    assert output_path.is_file()
+
+    if report_format == "json":
+        with output_path.open("r", encoding="utf-8") as file:
+            saved_report = json.load(file)
+
+        assert saved_report["scan_status"] == "failed"
+        assert saved_report["summary"] is None
+
+    else:
+        content = output_path.read_text(encoding="utf-8")
+
+        assert "Status: Failed" in content
+        assert "Connection refused" in content
+
+
+# --------------------------------------------------
+# Worker queues the complete report
+# --------------------------------------------------
+
+def test_worker_queues_report(monkeypatch, sample_gui_report):
+
+    def fake_execute(*args, **kwargs):
+        assert kwargs["include_report"] is True
+
+        return (
+            "Formatted report",
+            "completed",
+            sample_gui_report
+        )
+
+    monkeypatch.setattr(gui, "execute_scan", fake_execute)
+
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+    app.result_queue = queue.Queue()
+
+    app.run_scan_worker(
+        "recon",
+        "127.0.0.1",
+        "8000",
+        False
+    )
+
+    result_type, formatted, report = (
+        app.result_queue.get_nowait()
+    )
+
+    assert result_type == "success"
+    assert formatted == "Formatted report"
+    assert report is sample_gui_report
+
+
+# --------------------------------------------------
+# The main thread stores and enables the report
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "result_type",
+    ["success", "request_failed"]
+)
+def test_queue_preserves_report_for_export(
+    sample_gui_report,
+    result_type
+):
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+
+    app.result_queue = queue.Queue()
+    app.result_queue.put(
+        (result_type, "Formatted report", sample_gui_report)
+    )
+
+    app.status_var = Mock()
+    app.scan_button = Mock()
+    app.export_button = Mock()
+    app.display_result = Mock()
+    app.scanning = True
+    app.completed_report = None
+
+    app.check_scan_queue()
+
+    assert app.completed_report is sample_gui_report
+    assert app.scanning is False
+
+    app.export_button.configure.assert_called_once_with(
+        state="normal"
+    )
+
+
+# --------------------------------------------------
+# Cancelled dialog must not create a file
+# --------------------------------------------------
+
+def test_export_dialog_cancelled(
+    monkeypatch,
+    sample_gui_report
+):
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+
+    app.scanning = False
+    app.completed_report = sample_gui_report
+    app.export_format_var = Mock()
+    app.export_format_var.get.return_value = "json"
+    app.root = Mock()
+
+    monkeypatch.setattr(
+        gui.filedialog,
+        "asksaveasfilename",
+        lambda **kwargs: ""
+    )
+
+    def unexpected_export(*args, **kwargs):
+        pytest.fail("Export should not occur after cancellation")
+
+    monkeypatch.setattr(
+        gui,
+        "save_gui_report",
+        unexpected_export
+    )
+
+    app.export_report()
+
+
+# --------------------------------------------------
+# Export must be blocked without a completed scan
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "scanning,has_report",
+    [
+        (True, True),
+        (False, False)
+    ]
+)
+def test_export_blocked_without_completed_scan(
+    monkeypatch,
+    sample_gui_report,
+    scanning,
+    has_report
+):
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+
+    app.scanning = scanning
+    app.completed_report = (
+        sample_gui_report if has_report else None
+    )
+
+    def unexpected_dialog(*args, **kwargs):
+        pytest.fail("Export dialog must remain unavailable")
+
+    monkeypatch.setattr(
+        gui.filedialog,
+        "asksaveasfilename",
+        unexpected_dialog
+    )
+
+    app.export_report()
+
+
+# --------------------------------------------------
+# Exporting must never start a second scan
+# --------------------------------------------------
+
+def test_export_does_not_rescan(
+    tmp_path,
+    monkeypatch,
+    sample_gui_report
+):
+    output_path = tmp_path / "export.json"
+
+    def unexpected_scan(*args, **kwargs):
+        pytest.fail("Export must not execute a scan")
+
+    monkeypatch.setattr(
+        gui,
+        "run_recon",
+        unexpected_scan
+    )
+
+    monkeypatch.setattr(
+        gui,
+        "check_web_security",
+        unexpected_scan
+    )
+
+    monkeypatch.setattr(
+        gui.filedialog,
+        "asksaveasfilename",
+        lambda **kwargs: str(output_path)
+    )
+
+    monkeypatch.setattr(
+        gui.messagebox,
+        "showinfo",
+        Mock()
+    )
+
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+
+    app.root = Mock()
+    app.scanning = False
+    app.completed_report = sample_gui_report
+    app.export_format_var = Mock()
+    app.export_format_var.get.return_value = "json"
+
+    app.export_report()
+
+    with output_path.open("r", encoding="utf-8") as file:
+        saved_report = json.load(file)
+
+    assert saved_report == sample_gui_report
+
+
+# --------------------------------------------------
+# Formatting errors must not create files
+# --------------------------------------------------
+
+def test_gui_text_export_error_creates_no_file(
+    tmp_path,
+    monkeypatch,
+    sample_gui_report
+):
+    output_path = tmp_path / "new_directory" / "report.txt"
+
+    def broken_formatter(report):
+        raise ValueError("Formatting failed")
+
+    monkeypatch.setattr(
+        gui,
+        "format_report_text",
+        broken_formatter
+    )
+
+    with pytest.raises(ValueError):
+        gui.save_gui_report(
+            sample_gui_report,
+            "text",
+            output_path
+        )
+
+    assert not output_path.exists()
+    assert not output_path.parent.exists()
