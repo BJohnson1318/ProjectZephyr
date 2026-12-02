@@ -1,4 +1,5 @@
 from unittest.mock import MagicMock
+import pytest
 
 from modules import web_security
 from modules.web_security import (
@@ -334,3 +335,109 @@ def test_failed_http_request_has_no_findings(monkeypatch):
     assert "validation" not in result
 
     connection.close.assert_called_once()
+
+# --------------------------------------------------
+# Authorized Scope - Web Security
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "use_https",
+    [False, True]
+)
+def test_web_scan_accepts_authorized_scope(
+    monkeypatch,
+    use_https
+):
+    scope = ["192.168.56.10/32"]
+
+    response = MagicMock()
+    response.status = 200
+    response.getheaders.return_value = []
+
+    connection = MagicMock()
+    connection.getresponse.return_value = response
+
+    constructor = MagicMock(return_value=connection)
+
+    connection_name = (
+        "HTTPSConnection"
+        if use_https
+        else "HTTPConnection"
+    )
+
+    monkeypatch.setattr(
+        web_security.http.client,
+        connection_name,
+        constructor
+    )
+
+    result = web_security.check_web_security(
+        "192.168.56.10",
+        8000,
+        use_https=use_https,
+        allowed_networks=scope
+    )
+
+    assert result["target"] == "192.168.56.10"
+    assert result["status"] == 200
+    assert result["protocol"] == (
+        "https" if use_https else "http"
+    )
+
+    constructor.assert_called_once_with(
+        "192.168.56.10",
+        8000,
+        timeout=2
+    )
+
+    connection.request.assert_called_once_with(
+        "HEAD",
+        "/"
+    )
+
+    connection.close.assert_called_once()
+
+
+# --------------------------------------------------
+# Unauthorized web targets never create connections
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "target,scope",
+    [
+        ("192.168.56.10", None),
+        (
+            "192.168.56.11",
+            ["192.168.56.10/32"]
+        ),
+        (
+            "192.168.56.10",
+            ["192.168.56.0/24"]
+        ),
+        (
+            "8.8.8.8",
+            ["8.8.8.8/32"]
+        )
+    ]
+)
+def test_web_rejects_unauthorized_scope(
+    monkeypatch,
+    target,
+    scope
+):
+    constructor = MagicMock()
+
+    monkeypatch.setattr(
+        web_security.http.client,
+        "HTTPConnection",
+        constructor
+    )
+
+    with pytest.raises(ValueError):
+        web_security.check_web_security(
+            target,
+            8000,
+            allowed_networks=scope
+        )
+
+    constructor.assert_not_called()

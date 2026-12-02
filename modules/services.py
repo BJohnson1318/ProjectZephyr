@@ -2,8 +2,14 @@ import http.client
 from modules.target import validate_target
 
 
-def probe_http_service(target, port):
-    valid_target = str(validate_target(target))
+def probe_http_service(target, port, *, allowed_networks=None):
+    # Revalidate the address before creating an HTTP connection.
+    valid_target = str(
+        validate_target(
+            target,
+            allowed_networks=allowed_networks
+        )
+    )
 
     if type(port) is not int:
         raise ValueError("Port must be an integer")

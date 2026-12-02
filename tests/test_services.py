@@ -134,3 +134,70 @@ def test_out_of_scope(mock_http_connection):
         recon.probe_http_service("8.8.8.8", 8000)
 
     constructor.assert_not_called()
+
+
+# --------------------------------------------------
+# Authorized Scope - HTTP Service Probing
+# --------------------------------------------------
+
+def test_authorized_http_service_probe(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    result = recon.probe_http_service(
+        "192.168.56.10",
+        8000,
+        allowed_networks=["192.168.56.10/32"]
+    )
+
+    assert result["service"] == "HTTP"
+    assert result["status"] == 200
+
+    constructor.assert_called_once_with(
+        "192.168.56.10",
+        8000,
+        timeout=2
+    )
+
+    connection.request.assert_called_once_with(
+        "HEAD",
+        "/"
+    )
+
+
+# --------------------------------------------------
+# Service probe rejects unauthorized connections
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "target,scope",
+    [
+        ("192.168.56.10", None),
+        (
+            "192.168.56.11",
+            ["192.168.56.10/32"]
+        ),
+        (
+            "192.168.56.10",
+            ["192.168.56.0/24"]
+        ),
+        (
+            "8.8.8.8",
+            ["8.8.8.8/32"]
+        )
+    ]
+)
+def test_service_probe_scope_rejected_before_connection(
+    mock_http_connection,
+    target,
+    scope
+):
+    constructor, connection, response = mock_http_connection
+
+    with pytest.raises(ValueError):
+        recon.probe_http_service(
+            target,
+            8000,
+            allowed_networks=scope
+        )
+
+    constructor.assert_not_called()

@@ -111,13 +111,25 @@ def assess_security_header_values(header_analysis):
     return assessments
 
 
-def check_web_security(target, port, *, use_https=False):
+def check_web_security(
+    target,
+    port,
+    *,
+    use_https=False,
+    allowed_networks=None
+):
     """Fetch HTTP response headers and evaluate common security headers.
 
     Returns a result dictionary. Input validation errors raise ValueError;
     connection/protocol failures return a dictionary with an 'error' key.
     """
-    valid_target = str(validate_target(target))
+    # Validate scope immediately before HTTP/HTTPS connection setup.
+    valid_target = str(
+        validate_target(
+            target,
+            allowed_networks=allowed_networks
+        )
+    )
 
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Port must be an integer between 1 and 65535")
