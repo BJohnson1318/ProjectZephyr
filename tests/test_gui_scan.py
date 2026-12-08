@@ -811,6 +811,10 @@ def start_scan_app():
     app.ports_var = Mock()
     app.ports_var.get.return_value = "8000"
 
+    # Empty by default, preserving previous GUI behavior.
+    app.authorized_scope_var = Mock()
+    app.authorized_scope_var.get.return_value = ""
+
     app.https_var = Mock()
     app.https_var.get.return_value = True
 
@@ -903,3 +907,389 @@ def test_start_scan_ignores_second_click_while_scanning(
         100,
         app.check_scan_queue
     )
+
+# --------------------------------------------------
+# GUI Authorized Scope Integration Tests
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "raw_scope, expected",
+    [
+        ("", None),
+        ("   ", None),
+        (
+            "192.168.56.10/32",
+            ["192.168.56.10/32"]
+        ),
+        (
+            "192.168.56.10/32, 192.168.56.11/32",
+            [
+                "192.168.56.10/32",
+                "192.168.56.11/32"
+            ]
+        )
+    ]
+)
+def test_gui_parse_authorized_scope(raw_scope, expected):
+    assert gui.parse_authorized_scope(raw_scope) == expected
+
+
+# --------------------------------------------------
+# Reject malformed and forbidden CIDR entries
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "raw_scope",
+    [
+        "not-a-cidr",
+        "192.168.56.10",
+        "192.168.56.0/24",
+        "192.168.56.10/32,",
+        ",192.168.56.10/32",
+        "192.168.56.10/32,,192.168.56.11/32",
+        "192.168.56.999/32",
+        "8.8.8.8/32",
+        "::1/128",
+        "127.0.0.0/8"
+    ]
+)
+def test_gui_rejects_invalid_scope_field(raw_scope):
+    with pytest.raises(ValueError):
+        gui.parse_authorized_scope(raw_scope)
+
+
+# --------------------------------------------------
+# Authorized reconnaissance host
+# --------------------------------------------------
+
+def test_gui_authorized_recon_host(monkeypatch):
+    scope = ["192.168.56.10/32"]
+    calls = []
+
+    def fake_recon(target, ports, *, allowed_networks):
+        calls.append(
+            (str(target), ports, allowed_networks)
+        )
+
+        return {
+            "target": str(target),
+            "ports": [
+                {
+                    "port": 8000,
+                    "state": "open",
+                    "service": None
+                }
+            ]
+        }
+
+    monkeypatch.setattr(gui, "run_recon", fake_recon)
+
+    formatted, status, report = gui.execute_scan(
+        "recon",
+        "192.168.56.10",
+        "8000",
+        allowed_networks=scope,
+        include_report=True
+    )
+
+    assert len(calls) == 1
+    assert calls[0][0] == "192.168.56.10"
+    assert calls[0][1] == [8000]
+
+    # The exact scope object reaches the scanner.
+    assert calls[0][2] is scope
+
+    assert status == "completed"
+    assert report["target"] == "192.168.56.10"
+    assert "Port: 8000" in formatted
+
+
+# --------------------------------------------------
+# Authorized web host
+# --------------------------------------------------
+
+def test_gui_authorized_web_host(monkeypatch):
+    scope = ["192.168.56.10/32"]
+    calls = []
+
+    def fake_web(
+        target,
+        port,
+        *,
+        use_https=False,
+        allowed_networks=None
+    ):
+        calls.append(
+            (str(target), port, use_https, allowed_networks)
+        )
+
+        return {
+            "target": str(target),
+            "port": port,
+            "protocol": "https" if use_https else "http",
+            "status": 200,
+            "findings": [],
+            "validation": {
+                "validated_findings": []
+            }
+        }
+
+    monkeypatch.setattr(
+        gui,
+        "check_web_security",
+        fake_web
+    )
+
+    formatted, status, report = gui.execute_scan(
+        "web",
+        "192.168.56.10",
+        "8443",
+        True,
+        allowed_networks=scope,
+        include_report=True
+    )
+
+    assert len(calls) == 1
+    assert calls[0][:3] == (
+        "192.168.56.10",
+        8443,
+        True
+    )
+    assert calls[0][3] is scope
+
+    assert status == "completed"
+    assert report["data"]["protocol"] == "https"
+    assert "Module: Web Security" in formatted
+
+
+# --------------------------------------------------
+# Unauthorized targets never reach network scanning
+# --------------------------------------------------
+
+@pytest.mark.parametrize("module", ["recon", "web"])
+@pytest.mark.parametrize(
+    "target, scope",
+    [
+        ("192.168.56.10", None),
+        (
+            "192.168.56.11",
+            ["192.168.56.10/32"]
+        ),
+        (
+            "192.168.56.10",
+            ["192.168.56.0/24"]
+        ),
+        (
+            "8.8.8.8",
+            ["8.8.8.8/32"]
+        ),
+        (
+            "127.0.0.1",
+            ["invalid-cidr"]
+        )
+    ]
+)
+def test_gui_rejects_unauthorized_target(
+    monkeypatch,
+    module,
+    target,
+    scope
+):
+    def unexpected_scan(*args, **kwargs):
+        pytest.fail(
+            "An unauthorized target reached the scanner"
+        )
+
+    monkeypatch.setattr(
+        gui,
+        "run_recon",
+        unexpected_scan
+    )
+
+    monkeypatch.setattr(
+        gui,
+        "check_web_security",
+        unexpected_scan
+    )
+
+    with pytest.raises(ValueError):
+        gui.execute_scan(
+            module,
+            target,
+            "8000",
+            allowed_networks=scope
+        )
+
+
+# --------------------------------------------------
+# Default localhost behavior remains backward compatible
+# --------------------------------------------------
+
+def test_gui_default_scope_remains_loopback(monkeypatch):
+    calls = []
+
+    # Intentionally uses the old two-argument signature.
+    def fake_recon(target, ports):
+        calls.append((str(target), ports))
+
+        return {
+            "target": str(target),
+            "ports": []
+        }
+
+    monkeypatch.setattr(gui, "run_recon", fake_recon)
+
+    formatted = gui.execute_scan(
+        "recon",
+        "127.0.0.1",
+        "8000"
+    )
+
+    assert calls == [
+        ("127.0.0.1", [8000])
+    ]
+
+    assert "Module: Reconnaissance" in formatted
+
+
+# --------------------------------------------------
+# GUI thread captures scope before starting worker
+# --------------------------------------------------
+
+def test_start_scan_passes_scope_to_worker(
+    monkeypatch,
+    start_scan_app
+):
+    app = start_scan_app
+
+    app.target_var.get.return_value = "192.168.56.10"
+    app.authorized_scope_var.get.return_value = (
+        "192.168.56.10/32, 192.168.56.11/32"
+    )
+
+    worker = Mock()
+    thread_factory = Mock(return_value=worker)
+
+    monkeypatch.setattr(
+        gui.threading,
+        "Thread",
+        thread_factory
+    )
+
+    app.start_scan()
+
+    expected_scope = [
+        "192.168.56.10/32",
+        "192.168.56.11/32"
+    ]
+
+    thread_factory.assert_called_once_with(
+        target=app.run_scan_worker,
+        args=(
+            "web",
+            "192.168.56.10",
+            "8000",
+            True,
+            expected_scope
+        ),
+        daemon=True
+    )
+
+    worker.start.assert_called_once_with()
+
+    app.authorized_scope_var.get.assert_called_once_with()
+
+    # Repeated clicks must still be ignored.
+    app.start_scan()
+    thread_factory.assert_called_once()
+
+
+# --------------------------------------------------
+# Invalid GUI scope does not create worker
+# --------------------------------------------------
+
+def test_start_scan_invalid_scope_stops_worker(
+    monkeypatch,
+    start_scan_app
+):
+    app = start_scan_app
+
+    app.authorized_scope_var.get.return_value = (
+        "192.168.56.10/32,"
+    )
+
+    thread_factory = Mock()
+
+    monkeypatch.setattr(
+        gui.threading,
+        "Thread",
+        thread_factory
+    )
+
+    app.start_scan()
+
+    thread_factory.assert_not_called()
+
+    assert app.scanning is False
+    assert app.completed_report is None
+
+    app.export_button.configure.assert_called_once_with(
+        state="disabled"
+    )
+
+    app.status_var.set.assert_called_once_with(
+        "Scan error"
+    )
+
+    assert "Scan error:" in (
+        app.display_result.call_args.args[0]
+    )
+
+
+# --------------------------------------------------
+# Worker propagates the same scope to execute_scan
+# --------------------------------------------------
+
+def test_gui_worker_forwards_authorized_scope(monkeypatch):
+    scope = ["192.168.56.10/32"]
+
+    fake_execute = Mock(
+        return_value=(
+            "Formatted report",
+            "completed",
+            {"module": "recon"}
+        )
+    )
+
+    monkeypatch.setattr(
+        gui,
+        "execute_scan",
+        fake_execute
+    )
+
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+    app.result_queue = queue.Queue()
+
+    app.run_scan_worker(
+        "recon",
+        "192.168.56.10",
+        "8000",
+        False,
+        scope
+    )
+
+    fake_execute.assert_called_once()
+
+    call = fake_execute.call_args
+
+    assert call.kwargs["allowed_networks"] is scope
+    assert call.kwargs["include_report"] is True
+    assert call.kwargs["include_status"] is True
+
+    result_type, message, report = (
+        app.result_queue.get_nowait()
+    )
+
+    assert result_type == "success"
+    assert message == "Formatted report"
+    assert report == {"module": "recon"}

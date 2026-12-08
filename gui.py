@@ -1,5 +1,5 @@
 """Project Zephyr graphical interface with threaded local scanning."""
-
+import ipaddress
 import queue
 import threading
 import tkinter as tk
@@ -16,6 +16,76 @@ from modules.reporting import (
     format_report_text
 )
 
+# --------------------------------------------------
+# Parse authorized lab hosts
+# --------------------------------------------------
+
+def parse_authorized_scope(raw_scope):
+    """Parse comma-separated individual IPv4 lab host CIDRs.
+
+    Return None when the field is empty, preserving
+    Zephyr's default loopback-only restrictions.
+
+    The existing target validator remains responsible
+    for determining whether addresses are authorized.
+    """
+
+    if not isinstance(raw_scope, str):
+        raise ValueError(
+            "Authorized Lab Hosts must be text"
+        )
+
+    if not raw_scope.strip():
+        return None
+
+    entries = [
+        entry.strip()
+        for entry in raw_scope.split(",")
+    ]
+
+    if any(not entry for entry in entries):
+        raise ValueError(
+            "Authorized Lab Hosts contains an empty entry"
+        )
+
+    for entry in entries:
+
+        # Require explicit CIDR notation.
+        # ipaddress.ip_network() otherwise interprets
+        # a bare IPv4 address as a /32 network.
+        if "/" not in entry:
+            raise ValueError(
+                f"Authorized lab host must include /32: {entry}"
+            )
+
+        try:
+            network = ipaddress.ip_network(
+                entry,
+                strict=True
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"Invalid authorized lab host: {entry}"
+            ) from error
+
+        # This GUI field accepts only individual IPv4 hosts.
+        if (
+            not isinstance(network, ipaddress.IPv4Network)
+            or network.prefixlen != 32
+        ):
+            raise ValueError(
+                "Authorized Lab Hosts must use IPv4 /32 CIDR"
+            )
+
+        # Reuse Zephyr's existing authorization policy.
+        # This also rejects public and non-RFC 1918 hosts.
+        validate_target(
+            str(network.network_address),
+            allowed_networks=[entry]
+        )
+
+    return entries
+
 
 # --------------------------------------------------
 # Scan execution logic
@@ -28,7 +98,8 @@ def execute_scan(
     use_https=False,
     *,
     include_status=False,
-    include_report=False
+    include_report=False,
+    allowed_networks=None
 ):
     """Validate inputs, run a scan, and return its formatted report.
 
@@ -45,8 +116,20 @@ def execute_scan(
         raise ValueError("Ports must be a string")
 
     # Validate user input using existing Zephyr modules.
-    validated_target = validate_target(target.strip())
+    validated_target = validate_target(
+        target.strip(),
+        allowed_networks=allowed_networks
+    )
+
     port_range = parse_port_spec(ports.strip())
+
+    # Forward authorization only when explicitly supplied.
+    # This preserves existing scanner mocks and callers.
+    scope_options = (
+        {"allowed_networks": allowed_networks}
+        if allowed_networks is not None
+        else {}
+    )
 
     # Run the selected scanning module.
     if module == "web":
@@ -58,13 +141,15 @@ def execute_scan(
         scan_result = check_web_security(
             validated_target,
             port_range[0],
-            use_https=use_https
+            use_https=use_https,
+            **scope_options
         )
 
     else:
         scan_result = run_recon(
             validated_target,
-            port_range
+            port_range,
+            **scope_options
         )
 
     # Build a standardized report using existing functions.
@@ -218,13 +303,14 @@ class ZephyrGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Project Zephyr")
-        self.root.geometry("720x580")
-        self.root.minsize(560, 460)
+        self.root.geometry("760x650")
+        self.root.minsize(600, 530)
 
         # GUI variables
         self.module_var = tk.StringVar(value="recon")
         self.target_var = tk.StringVar(value="127.0.0.1")
         self.ports_var = tk.StringVar(value="8000")
+        self.authorized_scope_var = tk.StringVar(value="")
         self.https_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Ready")
         self.export_format_var = tk.StringVar(value="json")
@@ -250,7 +336,7 @@ class ZephyrGUI:
         )
 
         main_frame.columnconfigure(1, weight=1)
-        main_frame.rowconfigure(9, weight=1)
+        main_frame.rowconfigure(10, weight=1)
 
         # ------------------------------------------
         # Application heading
@@ -373,6 +459,33 @@ class ZephyrGUI:
 
         self.ports_entry.grid(
             row=5,
+            column=1,
+            sticky="ew",
+            pady=6
+        )
+
+        # ------------------------------------------
+        # Authorized lab hosts
+        # ------------------------------------------
+
+        ttk.Label(
+            main_frame,
+            text="Authorized Lab Hosts"
+        ).grid(
+            row=6,
+            column=0,
+            sticky="w",
+            padx=(0, 16),
+            pady=6
+        )
+
+        self.authorized_scope_entry = ttk.Entry(
+            main_frame,
+            textvariable=self.authorized_scope_var
+        )
+
+        self.authorized_scope_entry.grid(
+            row=6,
             column=1,
             sticky="ew",
             pady=6
@@ -651,49 +764,66 @@ class ZephyrGUI:
     # ----------------------------------------------
 
     def start_scan(self):
-        """Capture user inputs and launch a worker thread."""
+        """Read inputs on the GUI thread and start a worker."""
 
-        # Prevent multiple scans from starting together.
+        # Prevent overlapping scans.
         if self.scanning:
             return
 
-        # Read tkinter variables on the GUI thread.
+        # Read all tkinter variables on the GUI thread.
         module = self.module_var.get()
         target = self.target_var.get()
         ports = self.ports_var.get()
+        raw_scope = self.authorized_scope_var.get()
 
         use_https = (
             self.https_var.get()
             if module == "web"
             else False
         )
-        
-        # Discard the previous report before a new scan.
-        self.completed_report = None
 
+        # Clear old evidence before starting another scan.
+        self.completed_report = None
         self.export_button.configure(state="disabled")
 
-        # Update interface before starting the scan.
-        self.scanning = True
+        # Parse authorization before creating a worker.
+        try:
+            authorized_scope = parse_authorized_scope(
+                raw_scope
+            )
 
+        except ValueError as error:
+            self.status_var.set("Scan error")
+            self.display_result(f"Scan error: {error}")
+            return
+
+        self.scanning = True
         self.status_var.set("Scanning...")
 
-        self.scan_button.configure(
-            state="disabled"
-        )
-
+        self.scan_button.configure(state="disabled")
         self.display_result("Scanning...")
 
-        # Network operations run on a separate thread.
+        # Keep the existing four arguments when no
+        # additional authorization was supplied.
+        worker_args = (
+            module,
+            target,
+            ports,
+            use_https
+        )
+
+        if authorized_scope is not None:
+            worker_args += (authorized_scope,)
+
         worker = threading.Thread(
             target=self.run_scan_worker,
-            args=(module, target, ports, use_https),
+            args=worker_args,
             daemon=True
         )
 
         worker.start()
 
-        # Check the queue without blocking the GUI.
+        # Poll for the result on the GUI thread.
         self.root.after(
             100,
             self.check_scan_queue
@@ -708,18 +838,26 @@ class ZephyrGUI:
         module,
         target,
         ports,
-        use_https
+        use_https,
+        allowed_networks=None
     ):
         """Scan in the worker thread and queue the result."""
 
         try:
+            scan_options = {
+                "include_status": True,
+                "include_report": True
+            }
+
+            if allowed_networks is not None:
+                scan_options["allowed_networks"] = allowed_networks
+
             result = execute_scan(
                 module,
                 target,
                 ports,
                 use_https,
-                include_status=True,
-                include_report=True
+                **scan_options
             )
 
             # Keep compatibility with older worker mocks
