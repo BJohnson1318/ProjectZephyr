@@ -201,3 +201,113 @@ def test_service_probe_scope_rejected_before_connection(
         )
 
     constructor.assert_not_called()
+
+# --------------------------------------------------
+# HTTP Service Reliability Tests
+# --------------------------------------------------
+
+def test_http_response_timeout(mock_http_connection):
+    """A listening service may never return HTTP headers."""
+
+    constructor, connection, response = mock_http_connection
+
+    connection.getresponse.side_effect = TimeoutError(
+        "Response timed out"
+    )
+
+    result = recon.probe_http_service(
+        "127.0.0.1",
+        8000
+    )
+
+    assert result == {
+        "error": "Connection timed out"
+    }
+
+    connection.request.assert_called_once_with(
+        "HEAD", "/"
+    )
+
+    connection.close.assert_called_once()
+
+
+def test_http_connection_reset(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    connection.getresponse.side_effect = (
+        ConnectionResetError("Connection reset")
+    )
+
+    result = recon.probe_http_service(
+        "127.0.0.1",
+        8000
+    )
+
+    assert result == {
+        "error": "Connection reset by server"
+    }
+
+    connection.close.assert_called_once()
+
+
+def test_http_remote_disconnect(mock_http_connection):
+    """A server may close before sending an HTTP response."""
+
+    constructor, connection, response = mock_http_connection
+
+    connection.getresponse.side_effect = (
+        http.client.RemoteDisconnected(
+            "Remote end closed connection without response"
+        )
+    )
+
+    result = recon.probe_http_service(
+        "127.0.0.1",
+        8000
+    )
+
+    assert result == {
+        "error": (
+            "Server disconnected before sending "
+            "an HTTP response"
+        )
+    }
+
+    connection.close.assert_called_once()
+
+
+def test_http_malformed_response(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    connection.getresponse.side_effect = (
+        http.client.BadStatusLine("INVALID HTTP RESPONSE")
+    )
+
+    result = recon.probe_http_service(
+        "127.0.0.1",
+        8000
+    )
+
+    assert result["error"].startswith("HTTP error:")
+    assert "INVALID HTTP RESPONSE" in result["error"]
+
+    connection.close.assert_called_once()
+
+
+def test_http_network_error(mock_http_connection):
+    constructor, connection, response = mock_http_connection
+
+    connection.request.side_effect = OSError(
+        "Network unreachable"
+    )
+
+    result = recon.probe_http_service(
+        "127.0.0.1",
+        8000
+    )
+
+    assert result == {
+        "error": "Network error: Network unreachable"
+    }
+
+    connection.close.assert_called_once()

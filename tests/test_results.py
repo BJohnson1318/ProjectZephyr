@@ -1,3 +1,4 @@
+"""Tests for reconnaissance result dictionaries."""
 
 import pytest
 from modules import recon
@@ -5,7 +6,10 @@ from modules import recon
 
 def test_results_dictionary(monkeypatch):
     def fake_port_check(target, port):
-        return False
+        return {
+            "state": "closed",
+            "reason": "TCP connection refused"
+        }
 
     monkeypatch.setattr(
         recon, "check_tcp_port", fake_port_check
@@ -21,7 +25,10 @@ def test_results_dictionary(monkeypatch):
 
 def test_open_port_results(monkeypatch):
     def fake_port_check(target, port):
-        return True
+        return {
+            "state": "open",
+            "reason": None
+        }
 
     def fake_http_probe(target, port):
         return {
@@ -33,6 +40,7 @@ def test_open_port_results(monkeypatch):
     monkeypatch.setattr(
         recon, "check_tcp_port", fake_port_check
     )
+
     monkeypatch.setattr(
         recon, "probe_http_service", fake_http_probe
     )
@@ -54,7 +62,10 @@ def test_open_port_results(monkeypatch):
 
 def test_closed_port_results(monkeypatch):
     def fake_port_check(target, port):
-        return False
+        return {
+            "state": "closed",
+            "reason": "TCP connection refused"
+        }
 
     def fake_http_probe(target, port):
         pytest.fail(
@@ -64,6 +75,7 @@ def test_closed_port_results(monkeypatch):
     monkeypatch.setattr(
         recon, "check_tcp_port", fake_port_check
     )
+
     monkeypatch.setattr(
         recon, "probe_http_service", fake_http_probe
     )
@@ -73,15 +85,19 @@ def test_closed_port_results(monkeypatch):
     assert result["ports"] == [
         {
             "port": 8000,
-            "state": "Connection Failed",
-            "service": None
+            "state": "closed",
+            "service": None,
+            "connection_error": "TCP connection refused"
         }
     ]
 
 
 def test_service_error_results(monkeypatch):
     def fake_port_check(target, port):
-        return True
+        return {
+            "state": "open",
+            "reason": None
+        }
 
     def fake_http_probe(target, port):
         return {
@@ -91,6 +107,7 @@ def test_service_error_results(monkeypatch):
     monkeypatch.setattr(
         recon, "check_tcp_port", fake_port_check
     )
+
     monkeypatch.setattr(
         recon, "probe_http_service", fake_http_probe
     )
@@ -109,7 +126,16 @@ def test_service_error_results(monkeypatch):
 
 def test_multiple_port_results(monkeypatch):
     def fake_port_check(target, port):
-        return port == 8000
+        if port == 8000:
+            return {
+                "state": "open",
+                "reason": None
+            }
+
+        return {
+            "state": "closed",
+            "reason": "TCP connection refused"
+        }
 
     def fake_http_probe(target, port):
         return {
@@ -121,6 +147,7 @@ def test_multiple_port_results(monkeypatch):
     monkeypatch.setattr(
         recon, "check_tcp_port", fake_port_check
     )
+
     monkeypatch.setattr(
         recon, "probe_http_service", fake_http_probe
     )
@@ -145,6 +172,7 @@ def test_multiple_port_results(monkeypatch):
 
     assert result["ports"][1] == {
         "port": 8001,
-        "state": "Connection Failed",
-        "service": None
+        "state": "closed",
+        "service": None,
+        "connection_error": "TCP connection refused"
     }

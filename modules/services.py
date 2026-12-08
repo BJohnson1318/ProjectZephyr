@@ -41,6 +41,12 @@ def probe_http_service(target, port, *, allowed_networks=None):
     except ConnectionRefusedError:
         service_info['error'] = "Connection refused"
 
+    except http.client.RemoteDisconnected:
+        service_info["error"] = (
+            "Server disconnected before sending "
+            "an HTTP response"
+        )
+        
     except ConnectionResetError:
         service_info['error'] = "Connection reset by server"
 

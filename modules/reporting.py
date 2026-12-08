@@ -18,8 +18,10 @@ def summarize_recon(scan_result):
 
     valid_states = {
         "open",
-        "Connection Failed",
-        "closed"
+        "closed",
+        "timeout",
+        "error",
+        "Connection Failed"  # Legacy saved reports
     }
 
     # Reject malformed port entries rather than skipping them.
@@ -45,7 +47,7 @@ def summarize_recon(scan_result):
 
         "connection_failed_ports": sum(
             1 for port in ports
-            if port["state"] == "Connection Failed"
+            if port["state"] != "open"
         ),
 
         "service_errors": sum(
@@ -389,10 +391,21 @@ def format_report_text(report):
                 lines.append(
                     f"Port: {port.get('port', 'Unknown')}"
                 )
-
+                # Display the TCP port state.
                 lines.append(
                     f"State: {port.get('state', 'Unknown')}"
                 )
+
+                # Display TCP connection errors separately
+                # from HTTP service-probing errors.
+                connection_error = port.get(
+                    "connection_error"
+                )
+
+                if connection_error is not None:
+                    lines.append(
+                        f"Connection Error: {connection_error}"
+                    )
 
                 service = port.get("service")
 

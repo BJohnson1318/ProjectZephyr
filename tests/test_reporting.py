@@ -422,7 +422,7 @@ def test_recon_summary_mixed_ports():
     assert report["summary"] == {
         "total_ports": 4,
         "open_ports": 2,
-        "connection_failed_ports": 1,
+        "connection_failed_ports": 2,
         "service_errors": 1
     }
 
@@ -1447,4 +1447,77 @@ def test_format_validation_error_takes_priority():
     assert "Reason: Missing header confirmed" not in formatted
 
     # Preserve the original scan evidence.
+    assert report["data"] == scan_result
+
+# --------------------------------------------------
+# Structured TCP Results - Reporting
+# --------------------------------------------------
+
+def test_recon_report_preserves_tcp_failure_details():
+    scan_result = {
+        "target": "127.0.0.1",
+        "ports": [
+            {
+                "port": 8000,
+                "state": "open",
+                "service": None,
+                "error": "HTTP error: Malformed response"
+            },
+            {
+                "port": 8001,
+                "state": "closed",
+                "service": None,
+                "connection_error": "TCP connection refused"
+            },
+            {
+                "port": 8002,
+                "state": "timeout",
+                "service": None,
+                "connection_error": "TCP connection timed out"
+            },
+            {
+                "port": 8003,
+                "state": "error",
+                "service": None,
+                "connection_error": (
+                    "TCP connection error: Network unreachable"
+                )
+            }
+        ]
+    }
+
+    report = build_scan_report("recon", scan_result)
+
+    assert report["scan_status"] == "completed"
+
+    assert report["summary"] == {
+        "total_ports": 4,
+        "open_ports": 1,
+        "connection_failed_ports": 3,
+        "service_errors": 1
+    }
+
+    formatted = format_report_text(report)
+
+    assert "State: open" in formatted
+    assert "State: closed" in formatted
+    assert "State: timeout" in formatted
+    assert "State: error" in formatted
+
+    assert "Service Error: HTTP error:" in formatted
+
+    assert (
+        "Connection Error: TCP connection refused"
+        in formatted
+    )
+
+    assert (
+        "Connection Error: TCP connection timed out"
+        in formatted
+    )
+
+    assert "Network unreachable" in formatted
+
+    # The original connection states and reasons must
+    # also remain available to JSON exports.
     assert report["data"] == scan_result

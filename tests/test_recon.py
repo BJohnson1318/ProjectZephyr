@@ -7,7 +7,10 @@ from unittest.mock import MagicMock, Mock
 def test_recon_initialization(monkeypatch, capsys):
 
     def fake_port_check(target, port):
-        return True
+        return {
+            "state": "open",
+            "reason": None
+        }
 
     def fake_http_probe(target, port):
         return {
@@ -57,7 +60,10 @@ def test_recon_propagates_authorized_scope(monkeypatch):
         calls.append(
             ("tcp", str(target), port, allowed_networks)
         )
-        return True
+        return {
+            "state": "open",
+            "reason": None
+        }
 
     def fake_http(target, port, *, allowed_networks):
         calls.append(
@@ -123,7 +129,10 @@ def test_tcp_connection_revalidates_scope(monkeypatch):
         allowed_networks=scope
     )
 
-    assert result is True
+    assert result == {
+        "state": "open",
+        "reason": None
+    }
 
     connection_factory.assert_called_once_with(
         ("192.168.56.10", 8000),
@@ -205,3 +214,108 @@ def test_recon_rejects_more_than_ten_ports(monkeypatch):
             "127.0.0.1",
             list(range(8000, 8011))
         )
+
+# --------------------------------------------------
+# Recon Reliability and Sequential Scanning
+# --------------------------------------------------
+
+def test_recon_preserves_distinct_connection_states(
+    monkeypatch
+):
+    """Only established TCP connections receive an HTTP probe."""
+
+    events = []
+
+    tcp_results = {
+        8000: {"state": "open", "reason": None},
+        8001: {
+            "state": "closed",
+            "reason": "TCP connection refused"
+        },
+        8002: {
+            "state": "timeout",
+            "reason": "TCP connection timed out"
+        },
+        8003: {
+            "state": "error",
+            "reason": "TCP connection error: Network unreachable"
+        },
+        8004: {"state": "open", "reason": None}
+    }
+
+    def fake_tcp(target, port):
+        events.append(("tcp", port))
+        return tcp_results[port]
+
+    def fake_http(target, port):
+        events.append(("http", port))
+
+        if port == 8004:
+            return {
+                "error": "HTTP error: Malformed response"
+            }
+
+        return {
+            "service": "HTTP",
+            "status": 200,
+            "header": "TestServer"
+        }
+
+    monkeypatch.setattr(
+        recon,
+        "check_tcp_port",
+        fake_tcp
+    )
+
+    monkeypatch.setattr(
+        recon,
+        "probe_http_service",
+        fake_http
+    )
+
+    result = recon.run_recon(
+        "127.0.0.1",
+        [8000, 8001, 8002, 8003, 8004]
+    )
+
+    ports = result["ports"]
+
+    assert [item["state"] for item in ports] == [
+        "open",
+        "closed",
+        "timeout",
+        "error",
+        "open"
+    ]
+
+    assert ports[0]["service"]["status"] == 200
+
+    assert ports[1]["connection_error"] == (
+        "TCP connection refused"
+    )
+
+    assert ports[2]["connection_error"] == (
+        "TCP connection timed out"
+    )
+
+    assert "Network unreachable" in (
+        ports[3]["connection_error"]
+    )
+
+    # The last port is open even though HTTP fails.
+    assert ports[4]["state"] == "open"
+    assert ports[4]["service"] is None
+    assert ports[4]["error"] == (
+        "HTTP error: Malformed response"
+    )
+
+    # Scans happen sequentially in the supplied order.
+    assert events == [
+        ("tcp", 8000),
+        ("http", 8000),
+        ("tcp", 8001),
+        ("tcp", 8002),
+        ("tcp", 8003),
+        ("tcp", 8004),
+        ("http", 8004)
+    ]
