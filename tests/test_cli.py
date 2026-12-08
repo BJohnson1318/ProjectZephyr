@@ -1,7 +1,13 @@
 import json
+import runpy
+import sys
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import main as zephyr_main
+
+from modules import recon, web_security
 
 from main import (
     display_validation_results,
@@ -495,3 +501,289 @@ def test_cli_save_rejects_unsupported_format(
         )
 
     assert not output_path.exists()
+
+# --------------------------------------------------
+# CLI Authorized Scope Integration Tests
+# --------------------------------------------------
+
+MAIN_SCRIPT = Path(zephyr_main.__file__).resolve()
+
+
+def run_mocked_cli(monkeypatch, *arguments):
+    """Execute the real CLI entry point with supplied arguments."""
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(MAIN_SCRIPT), *arguments]
+    )
+
+    runpy.run_path(
+        str(MAIN_SCRIPT),
+        run_name="__main__"
+    )
+
+
+@pytest.fixture
+def mock_cli_scanners(monkeypatch):
+    """Replace both scanners so no network requests occur."""
+
+    fake_recon = Mock(
+        return_value={
+            "target": "192.168.56.10",
+            "ports": []
+        }
+    )
+
+    # A valid failed-request result allows the CLI's
+    # error-output path to run without extra mock data.
+    fake_web = Mock(
+        return_value={
+            "target": "192.168.56.10",
+            "port": 8000,
+            "protocol": "http",
+            "error": "Mocked HTTP request failure"
+        }
+    )
+
+    monkeypatch.setattr(
+        recon,
+        "run_recon",
+        fake_recon
+    )
+
+    monkeypatch.setattr(
+        web_security,
+        "check_web_security",
+        fake_web
+    )
+
+    return fake_recon, fake_web
+
+
+# --------------------------------------------------
+# Explicit scope must reach the selected scanner
+# --------------------------------------------------
+
+@pytest.mark.parametrize("module", ["recon", "web"])
+def test_cli_forwards_authorized_scope(
+    monkeypatch,
+    mock_cli_scanners,
+    module
+):
+    fake_recon, fake_web = mock_cli_scanners
+
+    scope = [
+        "192.168.56.11/32",
+        "192.168.56.10/32"
+    ]
+
+    run_mocked_cli(
+        monkeypatch,
+        "--module", module,
+        "--target", "192.168.56.10",
+        "--ports", "8000",
+        "--authorized-scope", scope[0],
+        "--authorized-scope", scope[1]
+    )
+
+    if module == "recon":
+        fake_recon.assert_called_once()
+        fake_web.assert_not_called()
+
+        call = fake_recon.call_args
+
+        assert str(call.args[0]) == "192.168.56.10"
+        assert call.args[1] == [8000]
+
+    else:
+        fake_web.assert_called_once()
+        fake_recon.assert_not_called()
+
+        call = fake_web.call_args
+
+        assert str(call.args[0]) == "192.168.56.10"
+        assert call.args[1] == 8000
+        assert call.kwargs["use_https"] is False
+
+    assert call.kwargs["allowed_networks"] == scope
+
+
+# --------------------------------------------------
+# Old localhost commands remain valid
+# --------------------------------------------------
+
+@pytest.mark.parametrize("module", ["recon", "web"])
+def test_cli_localhost_without_scope_still_works(
+    monkeypatch,
+    mock_cli_scanners,
+    module
+):
+    fake_recon, fake_web = mock_cli_scanners
+
+    run_mocked_cli(
+        monkeypatch,
+        "--module", module,
+        "--target", "127.0.0.1",
+        "--ports", "8000"
+    )
+
+    scanner = (
+        fake_recon
+        if module == "recon"
+        else fake_web
+    )
+
+    scanner.assert_called_once()
+
+    call = scanner.call_args
+
+    assert str(call.args[0]) == "127.0.0.1"
+    assert "allowed_networks" not in call.kwargs
+
+
+# --------------------------------------------------
+# Unauthorized addresses must not reach the scanner
+# --------------------------------------------------
+
+@pytest.mark.parametrize("module", ["recon", "web"])
+@pytest.mark.parametrize(
+    "target,scope",
+    [
+        (
+            "192.168.56.10",
+            []
+        ),
+        (
+            "192.168.56.11",
+            ["192.168.56.10/32"]
+        ),
+        (
+            "8.8.8.8",
+            ["8.8.8.8/32"]
+        ),
+        (
+            "192.168.56.10",
+            ["192.168.56.0/24"]
+        ),
+        (
+            "192.168.56.10",
+            ["not-a-network"]
+        )
+    ]
+)
+def test_cli_rejects_unauthorized_scope(
+    monkeypatch,
+    mock_cli_scanners,
+    module,
+    target,
+    scope
+):
+    fake_recon, fake_web = mock_cli_scanners
+
+    arguments = [
+        "--module", module,
+        "--target", target,
+        "--ports", "8000"
+    ]
+
+    for network in scope:
+        arguments.extend([
+            "--authorized-scope",
+            network
+        ])
+
+    with pytest.raises(SystemExit) as error:
+        run_mocked_cli(
+            monkeypatch,
+            *arguments
+        )
+
+    assert error.value.code == 1
+
+    # No scanner can run after validation fails.
+    fake_recon.assert_not_called()
+    fake_web.assert_not_called()
+
+
+# --------------------------------------------------
+# Invalid scope cannot be ignored for localhost
+# --------------------------------------------------
+
+def test_cli_rejects_invalid_scope_even_for_localhost(
+    monkeypatch,
+    mock_cli_scanners
+):
+    fake_recon, fake_web = mock_cli_scanners
+
+    with pytest.raises(SystemExit) as error:
+        run_mocked_cli(
+            monkeypatch,
+            "--module", "recon",
+            "--target", "127.0.0.1",
+            "--ports", "8000",
+            "--authorized-scope", "0.0.0.0/0"
+        )
+
+    assert error.value.code == 1
+    fake_recon.assert_not_called()
+    fake_web.assert_not_called()
+
+
+# --------------------------------------------------
+# The 10-port scanning limit remains in effect
+# --------------------------------------------------
+
+def test_cli_scope_does_not_bypass_port_limit(
+    monkeypatch,
+    mock_cli_scanners
+):
+    fake_recon, fake_web = mock_cli_scanners
+
+    with pytest.raises(SystemExit) as error:
+        run_mocked_cli(
+            monkeypatch,
+            "--module", "recon",
+            "--target", "192.168.56.10",
+            "--ports", "8000-8010",
+            "--authorized-scope", "192.168.56.10/32"
+        )
+
+    assert error.value.code == 1
+
+    fake_recon.assert_not_called()
+    fake_web.assert_not_called()
+
+
+# --------------------------------------------------
+# An authorized web scan retains HTTPS selection
+# --------------------------------------------------
+
+def test_cli_forwards_scope_and_https(
+    monkeypatch,
+    mock_cli_scanners
+):
+    fake_recon, fake_web = mock_cli_scanners
+
+    run_mocked_cli(
+        monkeypatch,
+        "--module", "web",
+        "--target", "192.168.56.10",
+        "--ports", "8443",
+        "--https",
+        "--authorized-scope", "192.168.56.10/32"
+    )
+
+    fake_web.assert_called_once()
+
+    call = fake_web.call_args
+
+    assert str(call.args[0]) == "192.168.56.10"
+    assert call.args[1] == 8443
+    assert call.kwargs["use_https"] is True
+
+    assert call.kwargs["allowed_networks"] == [
+        "192.168.56.10/32"
+    ]
+
+    fake_recon.assert_not_called()

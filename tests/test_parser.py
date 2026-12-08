@@ -153,3 +153,63 @@ def test_export_requires_module():
         validate_export_options(parser, args)
 
     assert error.value.code == 2
+
+# --------------------------------------------------
+# CLI Authorized Scope Argument Tests
+# --------------------------------------------------
+
+def test_authorized_scope_defaults_to_none():
+    parser = setup_parser()
+
+    args = parser.parse_args([
+        "--module", "recon",
+        "--target", "127.0.0.1",
+        "--ports", "8000"
+    ])
+
+    assert args.authorized_scope is None
+
+
+def test_single_authorized_host_argument():
+    parser = setup_parser()
+
+    args = parser.parse_args([
+        "--module", "recon",
+        "--target", "192.168.56.10",
+        "--ports", "8000",
+        "--authorized-scope", "192.168.56.10/32"
+    ])
+
+    assert args.authorized_scope == [
+        "192.168.56.10/32"
+    ]
+
+
+def test_repeated_authorized_scope_arguments():
+    parser = setup_parser()
+
+    args = parser.parse_args([
+        "--module", "web",
+        "--target", "192.168.56.10",
+        "--ports", "8000",
+        "--authorized-scope", "192.168.56.10/32",
+        "--authorized-scope", "192.168.56.11/32"
+    ])
+
+    assert args.authorized_scope == [
+        "192.168.56.10/32",
+        "192.168.56.11/32"
+    ]
+
+
+def test_authorized_scope_requires_value():
+    parser = setup_parser()
+
+    with pytest.raises(SystemExit) as error:
+        parser.parse_args([
+            "--module", "recon",
+            "--target", "127.0.0.1",
+            "--authorized-scope"
+        ])
+
+    assert error.value.code == 2

@@ -54,6 +54,21 @@ def setup_parser():
 
     parser.add_argument("--target")
 
+    # Optional authorization for individual RFC 1918 lab hosts.
+    # Repeating the option collects multiple CIDR entries.
+    parser.add_argument(
+        "--authorized-scope",
+        action="append",
+        default=None,
+        metavar="IP/32",
+        help=(
+            "Explicitly authorize an individual RFC 1918 "
+            "lab host using /32 CIDR notation. "
+            "Repeat for additional hosts. "
+            "Omitting this option permits loopback only."
+        )
+    )
+
     parser.add_argument(
         "--ports",
         default="8000"
@@ -253,13 +268,27 @@ if __name__ == "__main__":
 
     if args.module == "recon":
         try:
+            # Parse and validate inputs before scanning.
             port_range = parse_port_spec(args.ports)
-            validated_target = validate_target(args.target)
 
-            # Capture the existing reconnaissance results.
+            validated_target = validate_target(
+                args.target,
+                allowed_networks=args.authorized_scope
+            )
+
+            # Forward the same explicitly supplied scope.
+            # When no scope was supplied, retain the
+            # existing two-argument scanner call.
+            scope_options = (
+                {"allowed_networks": args.authorized_scope}
+                if args.authorized_scope is not None
+                else {}
+            )
+
             recon_results = run_recon(
                 validated_target,
-                port_range
+                port_range,
+                **scope_options
             )
 
             # Export only when requested.
@@ -294,7 +323,17 @@ if __name__ == "__main__":
     elif args.module == "web":
         try:
             port_range = parse_port_spec(args.ports)
-            validated_target = validate_target(args.target)
+
+            validated_target = validate_target(
+                args.target,
+                allowed_networks=args.authorized_scope
+            )
+
+            scope_options = (
+                {"allowed_networks": args.authorized_scope}
+                if args.authorized_scope is not None
+                else {}
+            )
 
             if len(port_range) != 1:
                 raise ValueError(
@@ -306,7 +345,8 @@ if __name__ == "__main__":
             web_check = check_web_security(
                 validated_target,
                 selected_port,
-                use_https=args.https
+                use_https=args.https,
+                **scope_options
             )
 
             # Preserve existing terminal output.
