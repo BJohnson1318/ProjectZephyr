@@ -3,6 +3,10 @@
 import ipaddress
 
 
+# --------------------------------------------------
+# Allowed IPv4 networks
+# --------------------------------------------------
+
 # Default permitted network.
 LOOPBACK_NETWORK = ipaddress.ip_network("127.0.0.0/8")
 
@@ -14,16 +18,17 @@ PRIVATE_NETWORKS = (
 )
 
 
+# --------------------------------------------------
+# Validate target authorization
+# --------------------------------------------------
+
 def validate_target(target, allowed_networks=None):
-    """Validate an IPv4 target against the local or explicit lab scope.
+    """Validate a loopback IPv4 target or an authorized lab host.
 
-    By default, only 127.0.0.0/8 is permitted.
+    Only loopback /8 and individual RFC 1918 /32 hosts
+    are permitted.
 
-    An optional list or tuple can add exact (/32) RFC 1918 IPv4
-    hosts. The loopback /8 is also accepted as a scope entry.
-
-    Other broad networks and public IPs are rejected,
-    even if explicitly supplied.
+    A missing scope preserves the loopback-only default.
     """
 
     # ----------------------------------------------
@@ -31,7 +36,9 @@ def validate_target(target, allowed_networks=None):
     # ----------------------------------------------
 
     if not target:
-        raise ValueError("A target IP address is required.")
+        raise ValueError(
+            "A target IP address is required."
+        )
 
     try:
         ip = ipaddress.ip_address(target)
@@ -41,14 +48,13 @@ def validate_target(target, allowed_networks=None):
             "Invalid IP address format."
         ) from error
 
-    # IPv6 targets are not supported.
     if not isinstance(ip, ipaddress.IPv4Address):
         raise ValueError(
             "Target must be an IPv4 address."
         )
 
     # ----------------------------------------------
-    # Validate explicitly authorized networks
+    # Validate the supplied authorization scope
     # ----------------------------------------------
 
     authorized_networks = []
@@ -68,6 +74,14 @@ def validate_target(target, allowed_networks=None):
                     "Authorized scope entries must be CIDR strings"
                 )
 
+            # Require explicit CIDR notation.
+            # A bare IPv4 address must not implicitly become /32.
+            if "/" not in entry:
+                raise ValueError(
+                    "Authorized scope entries must include "
+                    "an explicit CIDR prefix"
+                )
+
             try:
                 network = ipaddress.ip_network(
                     entry,
@@ -79,19 +93,18 @@ def validate_target(target, allowed_networks=None):
                     f"Invalid authorized scope entry: {entry!r}"
                 ) from error
 
-            # IPv6 networks are not supported.
+            # IPv6 scopes are not supported.
             if not isinstance(network, ipaddress.IPv4Network):
                 raise ValueError(
                     "Authorized scope must contain IPv4 networks only"
                 )
 
-            # The existing loopback /8 remains permitted.
+            # Preserve the original loopback /8 exception.
             if network == LOOPBACK_NETWORK:
                 authorized_networks.append(network)
                 continue
 
-            # Outside the default loopback /8, only
-            # individual hosts are allowed in this phase.
+            # Other networks must authorize exactly one host.
             if network.prefixlen != 32:
                 raise ValueError(
                     "Only single-host (/32) lab entries are permitted"
@@ -99,7 +112,7 @@ def validate_target(target, allowed_networks=None):
 
             address = network.network_address
 
-            # Individual loopback or RFC 1918 private hosts.
+            # Accept individual loopback or RFC 1918 hosts.
             if (
                 address in LOOPBACK_NETWORK
                 or any(
@@ -116,21 +129,21 @@ def validate_target(target, allowed_networks=None):
                 )
 
     # ----------------------------------------------
-    # Check target against permitted scope
+    # Check target against the permitted scope
     # ----------------------------------------------
 
     # Loopback is always allowed.
     if ip in LOOPBACK_NETWORK:
         return ip
 
-    # Additional authorized lab hosts.
+    # Additional explicitly authorized lab hosts.
     if any(
         ip in network
         for network in authorized_networks
     ):
         return ip
 
-    # Everything else is blocked.
+    # Reject everything outside the permitted scope.
     raise ValueError(
         "The target IP address is not within the scope"
     )

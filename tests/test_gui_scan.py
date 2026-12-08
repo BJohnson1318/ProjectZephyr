@@ -1293,3 +1293,97 @@ def test_gui_worker_forwards_authorized_scope(monkeypatch):
     assert result_type == "success"
     assert message == "Formatted report"
     assert report == {"module": "recon"}
+
+# --------------------------------------------------
+# Phase 7 - TCP Result Styling
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "line, expected_tag",
+    [
+        ("State: open", "supported"),
+        ("State: closed", "warning"),
+        ("State: timeout", "warning"),
+        ("State: error", "error"),
+        ("State: Connection Failed", "warning"),
+        (
+            "Connection Error: TCP connection refused",
+            "error"
+        ),
+        (
+            "Connection Error: TCP connection timed out",
+            "error"
+        ),
+        (
+            "Connection Error: TCP connection error: unreachable",
+            "error"
+        ),
+        (
+            "Service Error: HTTP error: Malformed response",
+            "error"
+        )
+    ]
+)
+def test_phase7_tcp_line_styling(line, expected_tag):
+    assert gui.report_line_tag(line) == expected_tag
+
+    # Line-based styling must ignore line endings.
+    assert gui.report_line_tag(
+        line + "\n"
+    ) == expected_tag
+
+
+# --------------------------------------------------
+# Styling must not change displayed report text
+# --------------------------------------------------
+
+def test_phase7_styling_preserves_report_text():
+    app = gui.ZephyrGUI.__new__(gui.ZephyrGUI)
+
+    # No Tk window is created.
+    app.results_text = Mock()
+
+    original_report = (
+        "State: open\n"
+        "State: closed\n"
+        "State: timeout\n"
+        "State: error\n"
+        "Connection Error: TCP connection timed out\n"
+        "Service Error: HTTP error: Malformed response\n"
+    )
+
+    app.display_result(original_report)
+
+    insert_calls = (
+        app.results_text.insert.call_args_list
+    )
+
+    restored_text = "".join(
+        call.args[1]
+        for call in insert_calls
+    )
+
+    assert restored_text == original_report
+
+    applied_tags = [
+        call.args[2] if len(call.args) == 3 else None
+        for call in insert_calls
+    ]
+
+    assert applied_tags == [
+        "supported",
+        "warning",
+        "warning",
+        "error",
+        "error",
+        "error"
+    ]
+
+    app.results_text.delete.assert_called_once_with(
+        "1.0",
+        gui.tk.END
+    )
+
+    app.results_text.see.assert_called_once_with(
+        "1.0"
+    )

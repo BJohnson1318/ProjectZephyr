@@ -192,3 +192,25 @@ def test_empty_scope_still_loopback_only():
             "192.168.56.10",
             []
         )
+
+# --------------------------------------------------
+# Phase 7 - Explicit CIDR Notation
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        ["192.168.56.10"],
+        ["10.20.30.40"],
+        [
+            "192.168.56.10/32",
+            "192.168.56.11"
+        ]
+    ]
+)
+def test_authorized_scope_requires_explicit_prefix(scope):
+    with pytest.raises(ValueError, match="CIDR prefix"):
+        validate_target(
+            "127.0.0.1",
+            allowed_networks=scope
+        )

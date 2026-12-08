@@ -248,6 +248,7 @@ def report_line_tag(line):
         "Error:",
         "Validation Error:",
         "Service Error:",
+        "Connection Error:",
         "Status: Failed"
     )):
         return "error"
@@ -264,11 +265,19 @@ def report_line_tag(line):
     if value == "Validation: Unavailable":
         return "unavailable"
 
+    # TCP connection states
     if value == "State: open":
         return "supported"
 
-    if value == "State: Connection Failed":
+    if value in {
+        "State: closed",
+        "State: timeout",
+        "State: Connection Failed"  # Legacy reports
+    }:
         return "warning"
+
+    if value == "State: error":
+        return "error"
 
     if value in {"Finding: Missing", "Finding: Review"}:
         return "warning"
@@ -337,7 +346,7 @@ class ZephyrGUI:
 
         main_frame.columnconfigure(1, weight=1)
         main_frame.rowconfigure(10, weight=1)
-        
+
         # ------------------------------------------
         # Application heading
         # ------------------------------------------
