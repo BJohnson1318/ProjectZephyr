@@ -337,7 +337,7 @@ class ZephyrGUI:
 
         main_frame.columnconfigure(1, weight=1)
         main_frame.rowconfigure(10, weight=1)
-
+        
         # ------------------------------------------
         # Application heading
         # ------------------------------------------
@@ -502,7 +502,7 @@ class ZephyrGUI:
         )
 
         self.https_checkbox.grid(
-            row=6,
+            row=7,
             column=1,
             sticky="w",
             pady=(8, 12)
@@ -519,7 +519,7 @@ class ZephyrGUI:
         )
 
         self.scan_button.grid(
-            row=7,
+            row=8,
             column=0,
             columnspan=2,
             pady=(2, 18)
@@ -538,7 +538,7 @@ class ZephyrGUI:
             main_frame,
             text="Scan Results"
         ).grid(
-            row=8,
+            row=9,
             column=0,
             sticky="w",
             pady=(0, 8)
@@ -551,7 +551,7 @@ class ZephyrGUI:
         )
 
         self.status_label.grid(
-            row=8,
+            row=9,
             column=1,
             sticky="e",
             pady=(0, 8)
@@ -561,7 +561,7 @@ class ZephyrGUI:
         results_frame = ttk.Frame(main_frame)
 
         results_frame.grid(
-            row=9,
+            row=10,
             column=0,
             columnspan=2,
             sticky="nsew"
@@ -660,7 +660,7 @@ class ZephyrGUI:
         export_frame = ttk.Frame(main_frame)
 
         export_frame.grid(
-            row=10,
+            row=11,
             column=0,
             columnspan=2,
             sticky="ew",
